@@ -31,6 +31,8 @@ Run through uvx so colab-mcp is installed on the fly (see .mcp.json):
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import os
 import sys
 import types
@@ -83,11 +85,34 @@ def open_bridge(url: str, *_args, **_kwargs) -> bool:
     return webbrowser.open_new(url)
 
 
+def _patch_wait(session_module) -> None:
+    """Keep the bridge usable after `open_colab_browser_connection` times out.
+
+    Upstream waits with `wait_for(gather(connection_live.wait(), _start_task), 60)`. On timeout,
+    wait_for cancels the gather, and gather cancels `_start_task`: the one task that opens the MCP
+    session over the websocket. From then on every tab that connects is dropped at once ("Disconnected
+    from the local Colab MCP server") and later calls never succeed, until colab-mcp restarts. Shielding
+    the task keeps it alive, so a tab may connect after a timed-out call and the next call returns true.
+    """
+    cls = session_module.ColabProxyClient
+
+    async def await_proxy_connection(self):
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(self.wss.connection_live.wait(), asyncio.shield(self._start_task)),
+                timeout=session_module.UI_CONNECTION_TIMEOUT,
+            )
+
+    cls.await_proxy_connection = await_proxy_connection
+
+
 def patch(session_module) -> None:
-    if not hasattr(session_module, "SCRATCH_PATH") or not hasattr(session_module, "webbrowser"):
-        sys.exit("colab_mcp.session changed (no SCRATCH_PATH/webbrowser); update tools/colab_mcp_launcher.py")
+    needed = ("SCRATCH_PATH", "webbrowser", "ColabProxyClient", "UI_CONNECTION_TIMEOUT")
+    if not all(hasattr(session_module, n) for n in needed):
+        sys.exit(f"colab_mcp.session changed (need {', '.join(needed)}); update tools/colab_mcp_launcher.py")
     session_module.SCRATCH_PATH = notebook_path()
     session_module.webbrowser = types.SimpleNamespace(open_new=open_bridge, open=open_bridge)
+    _patch_wait(session_module)
 
 
 def main(argv: list[str] | None = None) -> None:

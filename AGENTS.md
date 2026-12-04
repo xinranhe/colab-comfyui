@@ -60,29 +60,45 @@ agent's browser tool; a built-in browser pane only if it is signed in to Google)
 
 1. Before connecting, in a local shell: `python3 tools/colab_mcp_launcher.py --set-browser none`
    (colab-mcp will then not pop a tab; the mode is re-read on every connect, no restart needed).
-2. Call `open_colab_browser_connection`. It writes the URL, waits ~60 s for a tab that won't come, and
+2. Call `open_colab_browser_connection`. It writes the URL, waits 60 s for a tab that won't come, and
    returns `false`; that's expected. (If your client runs tool calls in parallel you may do step 3 meanwhile.)
 3. `python3 tools/colab_mcp_launcher.py --print-url` and open that URL in **your own** browser tab. The URL
-   contains a local bridge token: don't paste it into chat, files or commits.
-4. Handle the tab (screenshot or read the page first; act only on what you see):
-   - colab-mcp's prompt to connect to the local MCP server, if shown → accept.
-   - "Warning: This notebook was not authored by Google" → **Run anyway**, only if the address is this repo's
-     runtime notebook (`/github/xinranhe/colab-comfyui/blob/main/notebooks/runtime_l4.ipynb`) or the notebook
-     the user configured in `COLAB_MCP_NOTEBOOK`. Any other notebook: stop and ask the human.
-   - **Connect** (top right) if the runtime isn't attached; Runtime → Change runtime type → **L4** if it
-     came up as CPU.
+   contains a local bridge token: don't paste it into chat, files or commits. The token and port change
+   whenever colab-mcp restarts, so always use a fresh `--print-url`. To load a new URL in a tab that already
+   shows the notebook, go to another page first (e.g. `https://colab.research.google.com/`): a URL that
+   differs only in the `#…` fragment does not reload the page.
+4. The tab shows **"Connect to a local Colab MCP server"** (Cancel / Connect) → click **Connect**. A toast
+   says "Connected to the local Colab MCP server". (Before the launcher's fix in this repo, a tab that
+   connected after step 2 had timed out was dropped at once with "Disconnected from the local Colab MCP
+   server"; if you see that, colab-mcp is running old code: restart it, then redo steps 2–4.)
+5. Call `open_colab_browser_connection` again: it returns `true` at once, and the notebook tools
+   (`get_cells`, `run_code_cell`, …) appear.
+6. First execution. On a GitHub notebook, the first run shows **"Warning: This notebook was not authored by
+   Google"**, and `run_code_cell` **blocks** until someone clicks it (it doesn't return). A client that runs
+   tools one at a time can't click meanwhile, so start the first run from the tab instead:
+   `update_cell` the bootstrap cell, click that cell's run button in your tab, then handle the dialogs
+   below. The cell stays queued while the runtime allocates (3.5 min in the live test; the status bar says
+   "Allocating runtime", then "L4 (Python 3)") and runs by itself. Read the result with
+   `get_cells(includeOutputs=true)`; later cells can use `run_code_cell` normally.
+   Dialogs (screenshot or read the page first; act only on what you see):
+   - "not authored by Google" → **Run anyway**, only if the address is this repo's runtime notebook
+     (`/github/xinranhe/colab-comfyui/blob/main/notebooks/runtime_l4.ipynb`) or the notebook the user
+     configured in `COLAB_MCP_NOTEBOOK`. Any other notebook: stop and ask the human.
+   - Runtime → Change runtime type → **L4** if it came up as CPU (not needed with the runtime notebook).
    - "Too many sessions" → ask the human before ending another session (that kills its runtime and any
      unsaved work there), unless they already said to.
    - Never: sign in or type credentials, buy compute units or change the plan, change sharing, or click
      through dialogs you don't understand. Ask the human instead.
-5. Call `open_colab_browser_connection` again: it returns `true` once your tab is attached, and the
-   notebook tools (`get_cells`, `run_code_cell`, …) appear. Continue with step 1 (bootstrap).
-6. When you finish, restore the default for agents without a browser:
-   `python3 tools/colab_mcp_launcher.py --set-browser system`.
+7. When you finish, restore the default for agents without a browser:
+   `python3 tools/colab_mcp_launcher.py --set-browser system`. Keep your tab open while you work: closing
+   it disconnects the bridge (the runtime keeps running and billing).
+
+Live test of case A (Claude in Chrome, 2026-12-03): steps 1–5 needed one click (Connect on the MCP prompt),
+step 6 one more (*Run anyway*); runtime allocation took ~3.5 min; `ccw doctor` reported NVIDIA L4.
 
 **B. You have computer use (desktop control).** Leave the mode at `system` and call
 `open_colab_browser_connection`; the tab opens in the user's browser. If your computer-use tool lets you
-click in that browser, follow the same rules as case A (step 4) in that tab. Many setups grant browsers
+click in that browser, follow the same rules as case A (steps 4 and 6) in that tab. Many setups grant browsers
 **read-only** (e.g. Claude Code desktop): then use screenshots only to see which dialog is up, and tell the
 human exactly which button to press (case C).
 
@@ -93,6 +109,8 @@ for their answer through your client's way of asking the user. When a cell comes
 tab shows rather than retrying in a loop.
 
 Connection trouble (seen in practice):
+- `run_code_cell` hangs on the first run of a GitHub notebook → the *Run anyway* dialog is waiting (case A
+  step 6).
 - `run_code_cell` returns `{"outputs": []}` and `get_cells` shows `"execution_count": null` → the tab has
   no live runtime (still allocating, or a "Failed to fetch" / "Could not send execute message to runtime"
   dialog). Ask the human to dismiss the dialog and click Reconnect. If it sits on "Connecting"/"Allocating",
