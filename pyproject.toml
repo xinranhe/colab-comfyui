@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ccw"
+version = "0.1.0"
+description = "Agent-friendly runner for ComfyUI workflows on Google Colab GPU runtimes"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = ["pyyaml>=6", "huggingface_hub>=0.24"]
+
+[project.optional-dependencies]
+media = ["av>=12"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ccw = "ccw.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

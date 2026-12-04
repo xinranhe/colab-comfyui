@@ -1,0 +1,39 @@
+id: minimax-h3/t2v
+title: MiniMax H3 text to video with 32 kHz stereo audio
+description: >
+  Single-pass (BasicGuider, CFG=1) 8-step Turbo sampling. Describe both the picture and the sound in
+  the prompt; H3 generates the audio track from it. 124 frames at 24 fps is about 5.2 s.
+source: kuhung/minimax-h3-colab-workflow@9c77d82 workflows/h3_t2v_pdd8_production.json
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [MiniMaxH3ImageToVideo, BasicGuider, RandomNoise, KSamplerSelect, BasicScheduler,
+          SamplerCustomAdvanced, VAEDecode, VAEDecodeAudio, CreateVideo, SaveVideo]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3.dit,         bind: {node: "1",  input: unet_name}}
+  te:        {id: h3.te,          bind: {node: "2",  input: clip_name}}
+  vae_video: {id: h3.vae.video,   bind: {node: "4",  input: vae_name}}
+  vae_audio: {id: h3.vae.audio,   bind: {node: "11", input: vae_name}}
+  lora:      {id: h3.lora.turbo8, bind: {node: "10", input: lora_name}}
+
+params:
+  prompt:  {node: "6",  input: prompt, type: str, required: true,
+            help: "Scene, camera and sound description"}
+  width:   {node: "6",  input: width,  type: int, default: 960, multiple_of: 32}
+  height:  {node: "6",  input: height, type: int, default: 544, multiple_of: 32}
+  length:  {node: "6",  input: length, type: int, default: 124, transform: align_17k_plus_5,
+            help: "Frames at 24 fps; rounded up to 17k+5"}
+  seed:    {node: "14", input: noise_seed, type: int, default: random}
+  steps:   {node: "16", input: steps, type: int, default: 8}
+  sampler: {node: "15", input: sampler_name, type: str, default: res_multistep}
+  fps:     {node: "13", input: fps, type: float, default: 24.0}
+
+outputs:
+  video: {node: "9", kind: video, prefix_input: filename_prefix}
+
+expect:
+  first_run_s: 240     # includes model load; measured 234.5 s on L4, 2026-12-03
+  steady_s: 165        # upstream measurement
+  vram_gb: 22

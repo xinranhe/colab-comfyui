@@ -1,2 +1,24 @@
 # colab-comfyui
-Run comfyUi on colab
+
+Run reusable ComfyUI workflows on a Google Colab GPU, driven by a coding agent (Claude Code, Codex,
+Antigravity, …) through [colab-mcp](https://github.com/googlecolab/colab-mcp).
+
+- `src/ccw/`: CLI that runs inside the Colab runtime: installs ComfyUI, fetches models, submits workflows,
+  tracks jobs. Every command prints one JSON line.
+- `workflows/`: workflow packages (API graph + `workflow.yaml` manifest). First one: `minimax-h3/t2v`
+  (MiniMax H3 text to video with 32 kHz stereo audio, ~4 min per 5 s clip on an L4).
+- `models/registry.yaml`: shared model catalog with CUDA-dependent variants.
+- [AGENTS.md](AGENTS.md): how agents use it. [docs/DESIGN.md](docs/DESIGN.md): design.
+
+Quick start in a Colab notebook on an **L4** runtime:
+
+```python
+!git clone -q https://github.com/xinranhe/colab-comfyui /content/colab-comfyui
+!pip install -q -e /content/colab-comfyui
+!python -m ccw setup minimax-h3/t2v --wait 270
+!python -m ccw run minimax-h3/t2v --example espresso --wait 270
+```
+
+Credits: the H3 graph and setup knowledge come from
+[kuhung/minimax-h3-colab-workflow](https://github.com/kuhung/minimax-h3-colab-workflow) (MIT); see
+[third_party/NOTICE.md](third_party/NOTICE.md).

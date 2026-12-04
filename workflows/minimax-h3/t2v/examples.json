@@ -1,0 +1,17 @@
+[
+  {
+    "name": "espresso",
+    "prompt": "Extreme macro close-up shot of rich dark roast espresso extracting slowly from a stainless steel bottomless portafilter into a clear glass cup. Golden-brown crema swirling and expanding smoothly. Soft morning dawn light reflecting on glossy liquid. Rhythmic liquid drops falling into espresso with clear acoustic resonance, subtle steam hiss, warm quiet acoustic atmosphere.",
+    "seed": 303
+  },
+  {
+    "name": "datacenter",
+    "prompt": "Cinematic slow forward dolly tracking shot through an endless corridor of high-density AI server racks. Blue and amber LED activity lights flickering rhythmically in deep shadows. Volumetric cold mist and cryo-cooling vapor drifting through the floor grates. Deep industrial bass hum of heavy ventilation fans, faint rhythmic electronic beep echoes in a vast enclosed server hall.",
+    "seed": 101
+  },
+  {
+    "name": "keyboard",
+    "prompt": "Side perspective close-up macro shot of anonymous slender hands typing rapidly on a custom mechanical keyboard with brass plate and tactile switches. Dark matte desk with warm 2700K retro desk lamp lighting. In the background, soft circular bokeh of a terminal text editor. Crisp rhythmic tactile mechanical switch clacks with solid acoustic resonance, subtle sleeve fabric rustling.",
+    "seed": 202
+  }
+]

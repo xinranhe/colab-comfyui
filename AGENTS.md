@@ -1,0 +1,143 @@
+# AGENTS.md: running ComfyUI workflows on Colab
+
+This is the single source of instructions for any coding agent (Claude Code, Codex, Antigravity/Gemini, …).
+`CLAUDE.md`, `GEMINI.md` and `.claude/skills/colab-comfy/` only point here.
+
+The repo gives you `ccw`, a CLI that runs **inside a Google Colab GPU runtime** and drives a headless ComfyUI.
+You reach the runtime only through the `colab-mcp` tools (add / run / update / delete notebook cells).
+Design background: `docs/DESIGN.md`.
+
+## Hard rules
+
+1. **Never put media bytes in cell output.** A video as base64 is hundreds of thousands of tokens. Check
+   results with the probe JSON (`status`, `wait`, `outputs`). Use `ccw thumb` only if you can decode and
+   view a small JPEG, and only when the user wants a visual check.
+2. **Keep each cell under ~4.5 minutes.** Long work runs as background jobs. Wait in bounded slices
+   (`wait --timeout 270`) and report progress to the user between slices.
+3. **Don't release the runtime** (`teardown --unassign`) unless the user asks. Remind them it bills while
+   connected (~1.9 compute units/hour on L4) when you finish.
+4. **Never put secrets in cell text** (tokens, rclone config). The repo is public; never commit them either.
+5. **One JSON line per command.** The last line of every `ccw` command is a JSON object with `"ok"`.
+   On `"ok": false`, read `"error"` and fix the cause; don't retry blindly.
+6. **No kernel state.** Reconnecting opens a new empty notebook on the same runtime. Everything `ccw` needs
+   is on disk (`/content/ccw`) or in the ComfyUI server, so just re-run the bootstrap cell.
+
+## Recipes
+
+### 0. Connect
+
+Call `open_colab_browser_connection` (load the `colab-mcp` tools first if your client defers them). The
+notebook it opens may hold one empty cell: reuse it (`update_cell` + `run_code_cell`) or add cells.
+
+### 1. Bootstrap + doctor (paste as one cell; safe to re-run any time)
+
+```python
+!git clone -q https://github.com/xinranhe/colab-comfyui /content/colab-comfyui 2>/dev/null || git -C /content/colab-comfyui pull -q --ff-only
+!pip install -q -e /content/colab-comfyui
+!python -m ccw doctor
+```
+
+Read the JSON:
+- `"gpu": null` → the runtime is CPU. Ask the user to choose **Runtime → Change runtime type → L4 GPU** in
+  the Colab tab you are connected to (the `empty.ipynb#mcpProxyToken=…` tab), then re-run. A **T4 is not
+  enough** for MiniMax H3 (compute capability 7.5 < 8.0).
+- `workflows.<id>.models_missing` / `comfyui.running: false` → do step 2.
+
+### 2. Setup (background; ~3–5 min on a fresh runtime)
+
+```python
+!python -m ccw setup minimax-h3/t2v --wait 270
+```
+
+Installs ComfyUI (pinned commit in `models/registry.yaml`), downloads the workflow's models from Hugging Face
+(no token needed for public repos; ~39 GiB for H3 in ~2 min), starts ComfyUI, and checks the node types.
+If the result has `"done": false`, poll:
+
+```python
+!python -m ccw wait --timeout 270
+```
+
+Several workflows: `setup minimax-h3/t2v other/wf`. Re-running setup is cheap (verified files are skipped).
+
+### 3. Render
+
+Simple values:
+
+```python
+!python -m ccw run minimax-h3/t2v --set prompt="A red kite over a windy beach, waves crashing, gulls calling" --set seed=1
+```
+
+Prompts with quotes, braces or `$` (Colab's `!` line interpolates `{…}` and `$var`): build JSON in Python
+and pass it shell-quoted:
+
+```python
+import json, shlex
+p = {"prompt": "…any text…", "seed": 42}
+!python -m ccw run minimax-h3/t2v --params-json {shlex.quote(json.dumps(p))}
+```
+
+Batches: `--example all` (from the workflow's `examples.json`), or `--batch /path/list.json` (a list of
+param objects, optional `"name"` per item). Add `--wait 270` to submit and wait in one cell.
+
+`run` returns job ids (`r-MMDD-HHMMSS-xxxx`). Then:
+
+```python
+!python -m ccw wait --timeout 270
+```
+
+`wait` with no ids waits for all unfinished jobs. Each job reports `status` (`queued` / `running` with
+`progress.step/steps` / `success` / `error` / `interrupted` / `lost`), `render_s`, and `outputs` with
+probe data (path, bytes, duration, resolution, fps, audio sample rate/channels). Verify the probe matches
+what the user asked for before you report success.
+
+### 4. Inspect / manage
+
+| Command | Use |
+|---|---|
+| `ccw workflows` / `ccw workflows <id>` | list workflows / params, defaults, models, expected timing |
+| `ccw status` / `ccw status <job>` | ComfyUI up?, queue, VRAM, recent jobs / one job |
+| `ccw outputs` | finished files with probe info |
+| `ccw cancel <job>` | drop a queued job or interrupt the running one |
+| `ccw comfy log --lines 40` | ComfyUI log tail (errors, OOM) |
+| `ccw comfy restart` | restart ComfyUI (default args `--lowvram`) |
+| `ccw thumb <job or path> --max-side 256` | small JPEG contact sheet as base64 (decode locally, then view) |
+| `ccw teardown [--unassign]` | stop ComfyUI; `--unassign` releases the runtime (only if asked) |
+
+For the human: a notebook cell `from ccw import preview; preview("<job>")` plays the result inline.
+Don't run it yourself through the MCP (its output is the base64 video).
+
+## Workflows
+
+| id | What | Time on L4 |
+|---|---|---|
+| `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | ~235 s first clip (incl. model load), ~165 s after |
+
+Prompting H3: one paragraph covering subject, camera movement, lighting, then the soundscape
+(diegetic sounds, ambience). `length` is frames at 24 fps, rounded up to 17k+5 (124 ≈ 5.2 s).
+
+## Adding or changing a workflow
+
+A workflow is a folder `workflows/<group>/<name>/`:
+- `workflow.api.json`: ComfyUI **API-format** graph (ComfyUI menu: Export (API)). UI-format files are rejected.
+- `workflow.yaml`: `requires` (gpu, node types, custom nodes), `models` (registry id + node/input binding),
+  `params` (name → node/input, type, default, transform), `outputs` (save node + `prefix_input`), `expect`.
+- `examples.json` (optional): named param sets.
+
+Models go in `models/registry.yaml` once (Hugging Face repo, file, exact size, variants by CUDA/VRAM) and
+are shared by every workflow. Copy `workflows/minimax-h3/t2v/` as a template. Then:
+
+```bash
+.venv/bin/python -m pytest -q        # offline: every workflow loads, params/models bind to real nodes
+```
+
+and run a smoke render on Colab; record measured timings under `expect`.
+
+## Local development
+
+```bash
+uv venv .venv && uv pip install --python .venv/bin/python -e '.[dev,media]' numpy pillow
+.venv/bin/python -m pytest -q
+```
+
+Tests use a fake ComfyUI server (`tests/conftest.py`), so no GPU is needed. To try unpushed changes on Colab,
+push a branch and `git -C /content/colab-comfyui checkout <branch>` in the bootstrap cell.

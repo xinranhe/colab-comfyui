@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# colab-comfyui
+outputs/
+*.conf
+rclone.conf
+.env*
+*.safetensors
+*.gguf
