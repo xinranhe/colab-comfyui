@@ -184,6 +184,11 @@ elif cmd == "usage":
 elif cmd == "new":
     if (state / "refuse_new").exists():
         print("[colab] Allocation refused (precondition failed).", file=sys.stderr); sys.exit(1)
+    busy = state / "unavailable_new"  # holds how many more attempts Colab refuses for lack of GPUs
+    if busy.exists() and int(busy.read_text() or 0) > 0:
+        busy.write_text(str(int(busy.read_text()) - 1))
+        print("colab_cli.client.ColabRequestError: Failed to POST https://colab.example/tun/m/assign?"
+              f"accelerator={{opt('--gpu', 'CPU')}}: Service Unavailable", file=sys.stderr); sys.exit(1)
     slow = (state / "slow_new").read_text() if (state / "slow_new").exists() else ""
     entry = {{"name": opt("-s"), "gpu": opt("--gpu", "CPU"), "id": "id-new-" + str(len(sess))}}
     if slow == "orphan":  # Colab granted it, but the CLI hasn't recorded the name yet

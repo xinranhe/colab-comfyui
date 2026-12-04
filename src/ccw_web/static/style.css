@@ -119,3 +119,5 @@ dialog::backdrop { background: rgba(20, 24, 33, .35); }
 .file-row .row + .row { margin-top: 6px; }
 .file-field > button { margin-top: 8px; }
 .file-row .row > button { flex: 0 0 auto; }
+.keep { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.keep input { width: auto; margin: 0; }

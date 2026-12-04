@@ -53,7 +53,7 @@ def create_app(manager: Manager) -> FastAPI:
         gpu = (body or {}).get("gpu") or m.gpu
         if gpu not in ("L4", "A100"):  # the GPUs this account can use (H3 needs compute capability >= 8)
             raise ValueError(f"unsupported GPU {gpu!r}")
-        return {"ok": True, "op": m.start(gpu).view()}
+        return {"ok": True, "op": m.start(gpu, retry=bool((body or {}).get("retry", True))).view()}
 
     @app.post("/api/runtime/stop")
     def stop():
@@ -140,6 +140,14 @@ def create_app(manager: Manager) -> FastAPI:
         return FileResponse(p)
 
     # ---------------------------------------------------------------- frontend
+    @app.middleware("http")
+    async def no_stale_frontend(request, call_next):
+        # the page and its JS/CSS change with every update of the repo: make the browser revalidate
+        resp = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     @app.get("/")

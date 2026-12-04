@@ -35,7 +35,8 @@ params:
 outputs:
   image: {node: "8", kind: image, prefix_input: filename_prefix}
 
-expect:   # measured on L4 2026-12-04, 2048x2048, chained from a t2i job (model loaded): 51.6 s
-  first_run_s: 110
+expect:   # measured on L4 2026-12-04, 2048x2048: 51.6 s chained from t2i (model loaded), ~50 s for a
+          # second edit; the first edit on a fresh VM took 184 s (loading the text encoder + DiT)
+  first_run_s: 185
   steady_s: 55
   vram_gb: 22

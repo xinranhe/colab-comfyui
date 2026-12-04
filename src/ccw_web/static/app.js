@@ -59,7 +59,14 @@ function renderTop(S) {
   const rt = S.runtime;
   const dot = $("#rt-dot");
   let label;
-  if (!rt.exists) { dot.className = "dot off"; label = `No runtime (session '${S.session}')`; }
+  const startOp = S.starting ? S.ops.find((o) => o.kind === "start" && o.status === "running") : null;
+  if (!rt.exists && startOp) {
+    dot.className = "dot mid";
+    const gpu = (startOp.title.match(/Start (\w+)/) || [])[1] || "GPU";
+    const next = startOp.next_try ? Math.max(0, Math.round(startOp.next_try - Date.now() / 1000)) : null;
+    label = `Waiting for ${gpu} · attempt ${startOp.attempt || 1}` +
+      (next != null ? ` · next try in ${next} s` : " · asking Colab…");
+  } else if (!rt.exists) { dot.className = "dot off"; label = `No runtime (session '${S.session}')`; }
   else if (!rt.bootstrapped) { dot.className = "dot mid"; label = `${rt.hardware || "?"} · ${rt.bootstrapped === false ? "ccw not installed" : "checking…"}`; }
   else {
     dot.className = "dot on";
@@ -80,6 +87,8 @@ function renderTop(S) {
   $("#btn-bootstrap").disabled = !rt.exists || S.busy;
   $("#btn-kernel").disabled = !rt.exists;
   $("#gpu-select").disabled = rt.exists;
+  $("#keep-trying").disabled = rt.exists || S.starting;
+  notifyAcquired(S);
   const b = $("#banner");
   b.textContent = S.error || "";
   b.classList.toggle("hidden", !S.error);
@@ -98,15 +107,42 @@ function renderTop(S) {
   )));
 }
 
+// A start that got its runtime: tell the user once (macOS notification from the backend when available,
+// else a browser notification), and mark the tab title until they look at it.
+const notified = new Set(JSON.parse(localStorage.getItem("ccw-notified") || "[]"));
+function notifyAcquired(S) {
+  for (const o of S.ops) {
+    if (o.kind !== "start" || !o.acquired || notified.has(o.id)) continue;
+    notified.add(o.id);
+    localStorage.setItem("ccw-notified", JSON.stringify([...notified].slice(-30)));
+    if (Date.now() / 1000 - (o.finished || Date.now() / 1000) > 600) continue;  // old news on page load
+    const msg = `${o.acquired} runtime acquired after ${o.attempt} attempt(s). It bills from now.`;
+    flash(msg, "ok");
+    if (!S.native_notify && "Notification" in window && Notification.permission === "granted")
+      new Notification("ccw: GPU acquired", { body: msg });
+    if (document.hidden) {
+      document.title = "● GPU ready · ccw";
+      document.addEventListener("visibilitychange", () => { document.title = "ccw · ComfyUI on Colab"; }, { once: true });
+    }
+  }
+}
+
 async function startRuntime() {
   const gpu = $("#gpu-select").value;
+  const retry = $("#keep-trying").checked;
   const rate = (ui.S.rates || {})[gpu];
   const cost = rate ? `about ${rate.toFixed(2)} compute units/hour (measured for ${gpu} on your account)`
     : `a rate not measured yet for ${gpu} on your account; the top bar shows the live rate once it's up`;
-  const ok = await confirmBox(`Create an ${gpu} runtime? It bills from now until you stop it: ${cost}. ` +
-    "An existing session is reused instead.", `Start ${gpu}`);
+  const wait = retry
+    ? `If no ${gpu} is free, it tries again every minute until Colab grants one or you press Cancel start ` +
+      "(nothing bills while waiting); you get a notification when it's acquired. "
+    : "";
+  const ok = await confirmBox(`Create an ${gpu} runtime? It bills from when it's granted until you stop it: ` +
+    `${cost}. ${wait}An existing session is reused instead.`, `Start ${gpu}`);
   if (!ok) return;
-  await act(() => post("/api/runtime/start", { gpu }));
+  if (retry && !ui.S.native_notify && "Notification" in window && Notification.permission === "default")
+    Notification.requestPermission();
+  await act(() => post("/api/runtime/start", { gpu, retry }));
 }
 async function stopRuntime() {
   const S = ui.S;
@@ -221,7 +257,7 @@ function fileField(name, p) {
   const box = el("div", { class: "file-field", "data-filefield": name, "data-type": p.type });
   const add = p.list ? el("button", { type: "button", class: "small", text: `+ Add ${p.type}`,
     onclick: () => { addFileRow(box, p); syncAdd(box, max); } }) : null;
-  box.append(rows, add);
+  box.append(...[rows, add].filter(Boolean));
   addFileRow(box, p);
   const hint = p.list ? `${p.type} list, up to ${max}` : p.type;
   return el("div", { class: "field" }, labelFor(name, p), box,
@@ -447,8 +483,8 @@ function updateCard(c, j) {
   const actsSig = `${j.kind}|${running}|${(j.files || []).length}`;
   if (c.actsSig !== actsSig) {
     c.actsSig = actsSig;
-    c.acts.replaceChildren(
-      j.kind === "render" && running ? el("button", { class: "small", text: "Cancel", onclick: () => cancelJob(j.job) }) : null);
+    c.acts.replaceChildren(...(j.kind === "render" && running
+      ? [el("button", { class: "small", text: "Cancel", onclick: () => cancelJob(j.job) })] : []));
   }
   const files = j.files || [];
   const sig = files.map((f) => `${f.name}:${f.bytes}`).join("|");
@@ -465,6 +501,7 @@ function updateCard(c, j) {
 }
 
 function useAsInput(j, f) {
+  if (!currentWf() && ui.wfs.some((x) => x.id === j.workflow)) selectWorkflow(j.workflow);
   const w = currentWf();
   if (!w) return flash("Pick a workflow first", "bad");
   const fileParams = Object.entries(w.params).filter(([, p]) => FILE_TYPES.includes(p.type));
@@ -513,6 +550,8 @@ async function tick() {
 }
 
 $("#btn-start").onclick = startRuntime;
+$("#keep-trying").checked = localStorage.getItem("ccw-keep-trying") !== "0";
+$("#keep-trying").onchange = (e) => localStorage.setItem("ccw-keep-trying", e.target.checked ? "1" : "0");
 $("#btn-stop").onclick = stopRuntime;
 $("#btn-bootstrap").onclick = () => act(() => post("/api/runtime/bootstrap"));
 $("#btn-kernel").onclick = () => act(() => post("/api/runtime/restart-kernel"));

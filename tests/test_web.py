@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 
 import pytest
 
@@ -12,7 +13,7 @@ from conftest import colab_calls  # noqa: E402
 
 from ccw import colab_cli  # noqa: E402
 from ccw_web.app import create_app  # noqa: E402
-from ccw_web.manager import Manager  # noqa: E402
+from ccw_web.manager import Manager, Op  # noqa: E402
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4"
        b"\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82")
@@ -62,6 +63,57 @@ def test_start_refused_is_reported(web):
     (fc / "refuse_new").write_text("")
     op = m.start("L4", wait=True)
     assert op.status == "failed" and "Allocation refused" in op.error
+
+
+def test_start_keeps_trying_until_a_gpu_is_free(web):
+    m, client, fc = web
+    colab_cli.stop("ccw")
+    (fc / "unavailable_new").write_text("2")
+    m.retry_wait_s = 0.05
+    op = m.start("L4", wait=True)
+    assert op.status == "done", op.log
+    assert op.attempt == 3 and op.acquired == "L4" and op.view()["acquired"] == "L4"
+    assert sum("no L4 available right now" in ln for ln in op.log) == 2
+    assert sum(c.startswith("new -s ccw --gpu L4") for c in colab_calls(fc)) == 3
+
+
+def test_start_without_retry_fails_on_no_gpu(web):
+    m, client, fc = web
+    colab_cli.stop("ccw")
+    (fc / "unavailable_new").write_text("1")
+    op = m.start("L4", wait=True, retry=False)
+    assert op.status == "failed" and "no L4 available" in op.error and op.attempt == 1
+
+
+def test_stop_cancels_a_start_waiting_between_attempts(web):
+    m, client, fc = web
+    colab_cli.stop("ccw")
+    (fc / "unavailable_new").write_text("99")
+    m.retry_wait_s = 30
+    start = m.start("L4")
+    for _ in range(200):
+        if start.next_try:
+            break
+        time.sleep(0.05)
+    assert start.next_try, start.log
+    t = time.time()
+    stop = m.stop(wait=True)
+    for _ in range(100):
+        if start.status != "running":
+            break
+        time.sleep(0.05)
+    assert start.status == "cancelled" and stop.status == "done", (start.log, stop.log)
+    assert time.time() - t < 10 and any("no session" in ln for ln in stop.log)
+
+
+def test_api_start_passes_retry(web, monkeypatch):
+    m, client, _ = web
+    seen = {}
+    monkeypatch.setattr(m, "start", lambda gpu, retry=True: seen.update(gpu=gpu, retry=retry) or Op("start", "x"))
+    assert client.post("/api/runtime/start", json={"gpu": "A100", "retry": False}).status_code == 200
+    assert seen == {"gpu": "A100", "retry": False}
+    client.post("/api/runtime/start", json={"gpu": "L4"})
+    assert seen["retry"] is True
 
 
 def test_busy_operation_conflicts(web):
@@ -255,3 +307,9 @@ def test_rates_known_and_learned(web):
     assert state(client)["rates"]["A100"] == 2.73
     m2 = Manager(m.outputs, start_poller=False)  # saved across restarts
     assert m2.rates["A100"] == 2.73
+
+
+def test_frontend_is_not_cached(web):
+    _, client, _ = web
+    for url in ("/", "/static/app.js"):
+        assert client.get(url).headers["cache-control"] == "no-cache"

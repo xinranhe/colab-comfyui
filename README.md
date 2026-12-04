@@ -44,14 +44,18 @@ uv venv .venv && uv pip install --python .venv/bin/python -e '.[web]'
 ```
 
 Options: `--port N`, `--session NAME` (default `ccw`), `--gpu L4|A100` (default for new runtimes),
-`--outputs DIR` (default `./outputs`). It listens on 127.0.0.1 only.
+`--outputs DIR` (default `./outputs`), `--no-notify` (no macOS notification). It listens on 127.0.0.1 only.
 
 What's on the page:
 
 - **Runtime bar**: hardware, ComfyUI status, queue and VRAM; your compute-unit balance and live rate.
   - *Start runtime* (L4 or A100) asks first and shows that GPU's hourly cost (measured on your account;
     a GPU that hasn't run yet says so). It reuses a running session and only installs `ccw` if needed.
-  - *Cancel start*: Colab retries for ~3 min when no GPU is free; cancelling stops that and releases
+  - *Keep trying* (on by default): when no GPU is free (L4s and A100s have been scarce since late
+    November 2026), the start asks Colab again every minute until it gets one; nothing bills while it
+    waits. The top bar shows the attempt count and the next try, and you get a notification (macOS
+    notification center, or the browser's on other systems) when the runtime is acquired.
+  - *Cancel start*: stops the waiting (or the ~3 min of retries inside one `colab new`) and releases
     any runtime the start still created. Runtimes that existed before (e.g. a Colab browser tab) are
     never touched.
   - *Update ccw* (pull the repo on the runtime), *Restart kernel* (unstick a hung call), *Stop runtime*.
@@ -68,8 +72,11 @@ What's on the page:
 The runtime bills until you stop it, with *Stop runtime* or `colab stop -s ccw`. Closing the web UI
 doesn't stop it.
 
-Status: tested offline (fake Colab CLI + fake ComfyUI), on a CPU runtime, and with a cancelled L4 start.
-A full GPU render through the UI hasn't been run yet.
+Status: tested offline (fake Colab CLI + fake ComfyUI) and end to end on an L4 (2026-12-04): a keep-trying
+start that got its L4 on attempt 9 after 34 min, model setup for `minimax-h3-image/edit` (2 min 36 s),
+an edit with two uploaded pictures (184 s, first run), and a second edit chained from it with *Use as
+input* (~50 s), both shown in the page and saved to `outputs/`. The video workflows haven't been run
+through the UI yet.
 
 ## Credits
 

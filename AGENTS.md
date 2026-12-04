@@ -160,7 +160,8 @@ For the human to watch in a browser: `colab url -s ccw --open` opens a Colab tab
 `ccw-web` is a local web app over the same pieces: start/stop/reuse the runtime, see compute units, set up a
 workflow's models, fill a form built from `workflow.yaml` (text, numbers, file uploads with add/remove rows
 for list inputs, examples, a finished job's output as input), watch progress, and view/download results (into `./outputs/<job>/`). It reuses the
-running session `ccw` and skips bootstrap when ccw already answers. **Stop** also works while a start is
+running session `ccw` and skips bootstrap when ccw already answers. *Start* keeps asking Colab every minute while no GPU is free (*Keep trying*, on by
+default; nothing bills while waiting) and notifies when the runtime is acquired. **Stop** also works while a start is
 running (shown as *Cancel start*): it kills `colab new` (which retries a busy GPU pool for ~3 min), then for
 60 s releases any runtime that start still created, including an unnamed `[?]` one. It only touches
 runtimes that weren't on the account before the start, so one open in a Colab browser tab is safe.

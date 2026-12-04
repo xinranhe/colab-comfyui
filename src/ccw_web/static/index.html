@@ -18,6 +18,7 @@
     <select id="gpu-select" title="GPU for a new runtime">
       <option>L4</option><option>A100</option>
     </select>
+    <label class="keep" title="If no GPU is free, try again every minute until one is granted or you cancel (nothing bills while waiting)"><input type="checkbox" id="keep-trying" checked> Keep trying</label>
     <button id="btn-start" class="primary">Start runtime</button>
     <button id="btn-bootstrap" title="Pull the latest repo on the runtime and reinstall ccw">Update ccw</button>
     <button id="btn-kernel" title="Unstick a hung colab exec (files, jobs and ComfyUI stay)">Restart kernel</button>

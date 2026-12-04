@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import threading
 import time
 import traceback
@@ -30,6 +31,11 @@ TERMINAL = {"success", "error", "interrupted", "lost", "done", "failed"}
 # compute units/hour measured on this project's account (colab usage, 2026-12-04); others are learned
 # while they run and saved in outputs/.ccw-web/rates.json
 KNOWN_RATES = {"L4": 2.73}
+
+# the poller's quick calls (doctor, status, wait --timeout 0) answer in seconds; one that is silent this long
+# hit the `colab exec` hang: kill it, restart the kernel and retry once, so the page goes stale ~1-2 min
+# at most (the default 360 s deadline is for real work)
+POLL_DEADLINE_S = 60
 
 
 def _now() -> float:
@@ -50,6 +56,10 @@ class Op:
         self.cancel_requested = False
         self.proc = None            # the colab subprocess running right now (killed on cancel)
         self.before: set[str] | None = None  # runtime ids on the account before a start (see stop)
+        self.attempt = 0                     # start: `colab new` attempts so far
+        self.next_try: float | None = None   # start: when the next attempt runs (waiting for a free GPU)
+        self.acquired: str | None = None     # start: hardware of the runtime this start created
+        self._cancel_ev = threading.Event()
 
     def set_proc(self, p) -> None:
         self.proc = p
@@ -58,12 +68,18 @@ class Op:
 
     def cancel(self) -> None:
         self.cancel_requested = True
+        self._cancel_ev.set()
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
 
     def check(self) -> None:
         if self.cancel_requested:
             raise Cancelled("cancelled")
+
+    def sleep(self, seconds: float) -> None:
+        """Wait, but return at once (raising Cancelled) when the op is cancelled."""
+        self._cancel_ev.wait(seconds)
+        self.check()
 
     def add(self, line: str) -> None:
         self.log.append(colab_cli.clean(line) if "token=" in line else line[:500])
@@ -73,12 +89,13 @@ class Op:
         return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
                 "cancelling": self.cancel_requested and self.status == "running",
                 "started": self.started, "finished": self.finished, "error": self.error,
-                "result": self.result, "log": self.log[-40:]}
+                "result": self.result, "log": self.log[-40:],
+                "attempt": self.attempt, "next_try": self.next_try, "acquired": self.acquired}
 
 
 class Manager:
     def __init__(self, outputs: Path, session: str = "ccw", gpu: str = "L4",
-                 poll_s: float = 5.0, start_poller: bool = True):
+                 poll_s: float = 5.0, start_poller: bool = True, notify: bool = False):
         self.outputs = Path(outputs)
         self.web_dir = self.outputs / ".ccw-web"
         self.uploads_dir = self.web_dir / "uploads"
@@ -87,6 +104,8 @@ class Manager:
         self.gpu = gpu
         self.poll_s = poll_s
         self.release_window_s = 60  # after cancelling a start: how long to watch for a late runtime
+        self.retry_wait_s = 60      # keep-trying start: pause between `colab new` attempts
+        self.notify = notify        # desktop notification (macOS) when a start gets its runtime
         self.exec_lock = threading.RLock()
         self.op_lock = threading.Lock()  # one runtime operation at a time
         self.state_lock = threading.RLock()
@@ -144,8 +163,24 @@ class Manager:
         return next((s for s in self.sessions if s["name"] == self.session), None)
 
     def _ccw(self, *args: str, on_line: Callable[[str], None] | None = None, **kw) -> colab_cli.Result:
+        t_ask = _now()
         with self.exec_lock:
-            return colab_cli.ccw(self.session, *args, on_line=on_line, **kw)
+            t0 = _now()
+            r = colab_cli.ccw(self.session, *args, on_line=on_line, **kw)
+        self._trace(f"ccw {' '.join(args)[:80]} lock_wait={t0 - t_ask:.1f}s run={_now() - t0:.1f}s rc={r.rc}"
+                    + (f" error={r.error[:120]}" if r.error else ""))
+        return r
+
+    def _trace(self, line: str) -> None:
+        """Timing of every call to the runtime, in outputs/.ccw-web/calls.log (to diagnose a stale page)."""
+        try:
+            f = self.web_dir / "calls.log"
+            if f.exists() and f.stat().st_size > 1_000_000:
+                f.replace(f.with_suffix(".log.1"))
+            with f.open("a") as fh:
+                fh.write(time.strftime("%H:%M:%S ") + line + "\n")
+        except OSError:
+            pass
 
     def refresh_sessions(self) -> None:
         try:
@@ -163,7 +198,7 @@ class Manager:
     def refresh_doctor(self) -> None:
         if not self.active:
             return
-        r = self._ccw("doctor")
+        r = self._ccw("doctor", deadline_s=POLL_DEADLINE_S)
         data = r.json
         if data and data.get("ok"):
             self.doctor, self.bootstrapped = data, True
@@ -176,7 +211,7 @@ class Manager:
     def refresh_status(self) -> None:
         if not self.active or not self.bootstrapped:
             return
-        r = self._ccw("status", "--last", "40")
+        r = self._ccw("status", "--last", "40", deadline_s=POLL_DEADLINE_S)
         data = r.json
         if data and data.get("ok"):
             self.status = data
@@ -194,7 +229,7 @@ class Manager:
             ids = [j for j, v in self.jobs.items()
                    if v.get("status") not in TERMINAL and v.get("session") in (None, self.session)]
         if ids:
-            r = self._ccw("wait", *ids, "--timeout", "0", deadline_s=90)
+            r = self._ccw("wait", *ids, "--timeout", "0", deadline_s=POLL_DEADLINE_S)
             for v in (r.json or {}).get("jobs") or []:
                 if v.get("kind") == "setup" and v.get("status") == "done" and \
                         self.jobs.get(v["job"], {}).get("status") != "done":
@@ -298,7 +333,10 @@ class Manager:
             threading.Thread(target=body, daemon=True, name=f"ccw-web-{kind}").start()
         return op
 
-    def start(self, gpu: str | None = None, wait: bool = False) -> Op:
+    def start(self, gpu: str | None = None, wait: bool = False, retry: bool = True) -> Op:
+        """Reuse the session or create it. With retry, a refusal because no GPU is free (Colab's
+        "Service Unavailable") is retried every retry_wait_s until it works or Stop cancels; nothing
+        bills while waiting. Other errors fail at once."""
         gpu = gpu or self.gpu
 
         def fn(op: Op):
@@ -306,21 +344,49 @@ class Manager:
             if self.active:
                 op.add(f"reusing the running session '{self.session}' ({self.active.get('hardware')})")
             else:
-                op.before = {a["id"] for a in colab_cli.assignments()}
-                op.add(f"colab new -s {self.session}" + (f" --gpu {gpu}" if gpu != "CPU" else "")
-                       + " (bills from now on; Stop cancels)")
-                try:
-                    colab_cli.new(self.session, gpu=None if gpu == "CPU" else gpu, on_proc=op.set_proc)
-                except colab_cli.ColabError:
-                    op.check()
-                    raise
+                t0 = _now()
+                while True:
+                    op.attempt += 1
+                    op.next_try = None
+                    op.before = {a["id"] for a in colab_cli.assignments()}
+                    op.add(f"attempt {op.attempt}: colab new -s {self.session}"
+                           + (f" --gpu {gpu}" if gpu != "CPU" else "") + " (bills once granted; Stop cancels)")
+                    try:
+                        colab_cli.new(self.session, gpu=None if gpu == "CPU" else gpu, on_proc=op.set_proc)
+                        break
+                    except colab_cli.ColabError as e:
+                        op.check()
+                        if not (retry and no_capacity(str(e))):
+                            raise
+                        op.before = None  # nothing can be granted while we wait
+                        op.next_try = _now() + self.retry_wait_s
+                        op.add(f"{e}; trying again in {self.retry_wait_s:g} s")
+                        op.sleep(self.retry_wait_s)
                 op.check()
                 self.refresh_sessions()
-                op.add(f"session ready: {self.active.get('hardware') if self.active else '?'}")
+                hw = self.active.get("hardware") if self.active else gpu
+                op.acquired = hw or gpu
+                waited = _now() - t0
+                op.add(f"session ready: {hw} (attempt {op.attempt}, {waited / 60:.1f} min)")
+                self._notify(f"{op.acquired} runtime acquired",
+                             f"Session '{self.session}' is up after {op.attempt} attempt(s), "
+                             f"{waited / 60:.0f} min. It bills from now; installing ccw.")
             self._bootstrap(op, force=False)
-            return {"session": self.session}
+            return {"session": self.session, "acquired": op.acquired}
 
-        return self._run_op("start", f"Start {gpu} runtime", fn, wait)
+        return self._run_op("start", f"Start {gpu} runtime" + (" (keep trying)" if retry else ""), fn, wait)
+
+    def _notify(self, title: str, text: str) -> None:
+        """Best-effort macOS notification (the page also notifies, for other systems)."""
+        if not self.notify:
+            return
+        def q(v: str) -> str:
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        try:
+            subprocess.run(["osascript", "-e", f"display notification {q(text)} with title {q('ccw: ' + title)} "
+                            'sound name "Glass"'], timeout=10, capture_output=True)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def bootstrap(self, branch: str | None = None, wait: bool = False) -> Op:
         return self._run_op("bootstrap", "Bootstrap ccw on the runtime",
@@ -530,12 +596,18 @@ class Manager:
                 "comfyui_running": st.get("comfyui_running"), "queue": st.get("queue"),
                 "vram_used_gb": st.get("vram_used_gb"),
             },
-            "busy": self.op_lock.locked(),
+            "busy": self.op_lock.locked(), "native_notify": self.notify,
             "starting": bool(self.running_op and self.running_op.kind in ("start", "bootstrap")),
             "ops": [o.view() for o in reversed(self.ops[-8:])],
             "jobs": jobs,
             "error": self.last_error,
         }
+
+
+def no_capacity(msg: str) -> bool:
+    """A `colab new` failure that means "no GPU free right now", worth retrying later."""
+    return bool(re.search(r"available right now|service unavailable|no backend|capacity|try again later",
+                          msg, re.I))
 
 
 class BusyError(RuntimeError):
