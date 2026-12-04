@@ -30,11 +30,24 @@ Call `open_colab_browser_connection` (load the `colab-mcp` tools first if your c
 notebook it opens may hold one empty cell: reuse it (`update_cell` + `run_code_cell`) or add cells.
 
 This repo's `.mcp.json` starts colab-mcp through `tools/colab_mcp_launcher.py`, which opens
-`notebooks/runtime_l4.ipynb` (metadata: L4, high-RAM) instead of the blank scratch notebook, so the first cell
-you run should attach an L4 with no clicks. Override with `COLAB_MCP_NOTEBOOK` (e.g. `/drive/<file-id>` for
-a copy in the user's Drive, or `/notebooks/empty.ipynb`). If the tab shows a "notebook not authored by Google"
-warning, the human clicks *Run anyway* once. If the runtime still comes up as CPU, ask the human to pick L4 via
-Runtime → Change runtime type. Ask them to keep only this one Colab tab open.
+`notebooks/runtime_l4.ipynb` (metadata: L4, high-RAM) from GitHub instead of the blank scratch notebook.
+Override with `COLAB_MCP_NOTEBOOK` (e.g. `/drive/<file-id>` for a copy in the user's Drive, or
+`/notebooks/empty.ipynb`). Ask the human to keep only this one Colab tab open.
+
+What happens (live test 2026-12-03, GitHub notebook):
+1. The tab opens with the runtime type already set to **L4** and a **Connect** button. colab-mcp's own
+   "connect to MCP" pop-up appears as usual; the bridge connects and `get_cells` shows the notebook's cells.
+2. The first `run_code_cell` triggers Colab's **"Warning: This notebook was not authored by Google"**
+   dialog (GitHub-loaded notebooks always get it) and returns `{"outputs": []}`. The human clicks
+   **Run anyway**. That is the only click needed: no *Change runtime type*.
+3. If the account already has a runtime, Colab may show **"Too many sessions"**; the human ends the old
+   session in that dialog.
+4. Run the cell again: Colab allocates the runtime (can take a minute; "Allocating" in the tab) and the
+   cell returns `NVIDIA L4` (52 GiB RAM, 12 vCPU, 235 GB disk free). The bootstrap cell and `ccw doctor`
+   work unchanged.
+
+So before the first cell, tell the human to watch for the warning and click *Run anyway*. If the runtime
+comes up as CPU anyway, ask them to pick L4 via Runtime → Change runtime type.
 
 Connection trouble (seen in practice):
 - `run_code_cell` returns `{"outputs": []}` and `get_cells` shows `"execution_count": null` → the tab has

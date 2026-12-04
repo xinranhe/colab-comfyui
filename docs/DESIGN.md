@@ -18,6 +18,7 @@ Status: draft, 2026-12-03. Decisions and remaining checks are listed at the end.
 | Cell output goes into the agent's context. A 1.3 MB MP4 as base64 ≈ hundreds of thousands of tokens. | Media bytes never travel through cell output. Use an out-of-band transfer channel (§6). Agents verify results via compact metadata (probe JSON), and optionally a tiny thumbnail. |
 | HF download into Colab is fast (39 GiB in ~2 min, no token for `Comfy-Org/MiniMax-H3`). | Don't cache weights on Drive by default (slow FUSE, eats Drive quota). Download per fresh VM; verify size + safetensors header. |
 | CUDA version decides weights (`cu130` → `int8_convrot`, `cu12x` → `fp8_scaled` + fp16 VAE). | Model registry supports variants selected by runtime facts. |
+| colab-mcp opens a blank scratch notebook whose runtime type the human must pick by hand. Notebook metadata (`accelerator`, `gpuType`, `machine_shape`) is honoured when Colab connects. | `tools/colab_mcp_launcher.py` points colab-mcp at `notebooks/runtime_l4.ipynb`. Tested 2026-12-03: L4 attached with no *Change runtime type*; the only click was *Run anyway* on the "not authored by Google" warning that every GitHub-loaded notebook gets. |
 | Upstream image script already has a ComfyUI backend (`MiniMaxH3ImageConditioning`, ComfyUI ≥ 0.45). | One stack (ComfyUI) for both video and image; sd.cpp stays optional. |
 
 ## 2. Architecture
