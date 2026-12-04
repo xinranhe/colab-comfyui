@@ -6,10 +6,18 @@ description: Run ComfyUI workflows (MiniMax H3 text-to-video with audio, and oth
 # colab-comfy
 
 Follow [AGENTS.md](../../../AGENTS.md) in the repo root: it is the single source of truth (hard rules,
-bootstrap cell, setup, run, wait, inspect, adding workflows). Short version:
+connecting, bootstrap, setup, run, wait, inspect, adding workflows). Short version:
 
-1. `open_colab_browser_connection`, then run the bootstrap cell from AGENTS.md (clone/pull, pip install, `ccw doctor`).
-2. No GPU or a T4 → ask the user to switch that Colab tab to an L4 runtime.
+1. Connect and get the Colab tab past its dialogs (AGENTS.md "Who handles the Colab tab"):
+   - You can drive a browser signed in to the user's Google account (e.g. Claude in Chrome):
+     `python3 tools/colab_mcp_launcher.py --set-browser none`, call `open_colab_browser_connection`, open
+     the URL from `--print-url` in your own tab, accept the MCP connect prompt, click *Run anyway* only on
+     this repo's runtime notebook, Connect / pick L4 if needed. Ask the human before ending other sessions.
+     Restore `--set-browser system` when done.
+   - Computer use: same clicks if it can click in the browser; if browsers are read-only, screenshot to
+     see the dialog and tell the human which button to press.
+   - Neither: ask the human to accept the prompts, click *Run anyway* and Connect, and pick L4 if needed.
+2. Run the bootstrap cell from AGENTS.md (clone/pull, pip install, `ccw doctor`).
 3. `!python -m ccw setup <workflow> --wait 270`, then `!python -m ccw wait --timeout 270` until done.
 4. `!python -m ccw run <workflow> --set prompt="..."`, then `wait` in ≤270 s slices; check the probe JSON.
-5. Never print media bytes or secrets into cells; never release the runtime unless asked.
+5. Never print media bytes, bridge URLs or secrets into cells or chat; never release the runtime unless asked.

@@ -1,34 +1,114 @@
-"""Start googlecolab/colab-mcp, but open a chosen notebook instead of the blank scratch notebook.
+"""Start googlecolab/colab-mcp with two changes for agents:
 
-colab-mcp hard-codes the tab it opens (`/notebooks/empty.ipynb`). Opening a notebook whose metadata
-requests a runtime type (see notebooks/runtime_l4.ipynb) lets Colab attach that GPU when the first cell
-runs, so nobody has to click "Change runtime type".
+1. Open a chosen notebook instead of the blank scratch notebook (colab-mcp hard-codes
+   `/notebooks/empty.ipynb`). A notebook whose metadata requests a runtime type
+   (notebooks/runtime_l4.ipynb) makes Colab attach that GPU when the first cell runs.
+
+2. Let the agent decide who opens the Colab tab. colab-mcp accepts exactly ONE browser connection,
+   so an agent that drives its own browser (Claude in Chrome, a browser pane) must stop colab-mcp from
+   popping a tab in the user's normal browser first. Every time `open_colab_browser_connection` runs:
+     - the bridge URL is written to the URL file (0600; it carries the local bridge token), and
+     - the tab is opened only if the browser mode is "system".
+   Browser mode: contents of the mode file if present, else env COLAB_MCP_BROWSER, else "system".
+     system  open the URL in the user's default browser (colab-mcp's normal behaviour)
+     none    don't open anything; the agent opens the URL from the URL file in its own browser tab,
+             or gives it to the human to open
+   The mode file is re-read on every call, so an agent can switch modes without restarting colab-mcp:
+     python tools/colab_mcp_launcher.py --set-browser none     (or: system)
+     python tools/colab_mcp_launcher.py --print-url
+
+Files (override the directory with COLAB_MCP_STATE_DIR): ~/.cache/colab-comfyui/{bridge_url,browser_mode}
 
 Notebook path, relative to https://colab.research.google.com, from COLAB_MCP_NOTEBOOK:
   /github/<owner>/<repo>/blob/<branch>/<path>.ipynb   (default: this repo's notebooks/runtime_l4.ipynb)
-  /drive/<file-id>                                     (a copy in your own Drive)
+  /drive/<file-id>                                     (a copy in your own Drive: no "Run anyway" warning)
   /notebooks/empty.ipynb                               (colab-mcp's default)
 
 Run through uvx so colab-mcp is installed on the fly (see .mcp.json):
   uvx --from git+https://github.com/googlecolab/colab-mcp@<sha> python tools/colab_mcp_launcher.py
 """
 
+from __future__ import annotations
+
+import argparse
 import os
 import sys
+import types
+import webbrowser
+from pathlib import Path
 
-DEFAULT = "/github/xinranhe/colab-comfyui/blob/main/notebooks/runtime_l4.ipynb"
+DEFAULT_NOTEBOOK = "/github/xinranhe/colab-comfyui/blob/main/notebooks/runtime_l4.ipynb"
+MODES = ("system", "none")
 
 
-def main() -> None:
+def state_dir() -> Path:
+    return Path(os.environ.get("COLAB_MCP_STATE_DIR") or Path.home() / ".cache" / "colab-comfyui")
+
+
+def url_file() -> Path:
+    return state_dir() / "bridge_url"
+
+
+def mode_file() -> Path:
+    return state_dir() / "browser_mode"
+
+
+def browser_mode() -> str:
+    try:
+        mode = mode_file().read_text().strip()
+    except OSError:
+        mode = ""
+    mode = mode or os.environ.get("COLAB_MCP_BROWSER", "") or "system"
+    return mode if mode in MODES else "system"
+
+
+def notebook_path() -> str:
+    path = os.environ.get("COLAB_MCP_NOTEBOOK") or DEFAULT_NOTEBOOK
+    return path if path.startswith("/") else "/" + path
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def open_bridge(url: str, *_args, **_kwargs) -> bool:
+    """Replacement for webbrowser.open_new inside colab_mcp.session."""
+    _write_private(url_file(), url + "\n")
+    if browser_mode() == "none":
+        return True
+    return webbrowser.open_new(url)
+
+
+def patch(session_module) -> None:
+    if not hasattr(session_module, "SCRATCH_PATH") or not hasattr(session_module, "webbrowser"):
+        sys.exit("colab_mcp.session changed (no SCRATCH_PATH/webbrowser); update tools/colab_mcp_launcher.py")
+    session_module.SCRATCH_PATH = notebook_path()
+    session_module.webbrowser = types.SimpleNamespace(open_new=open_bridge, open=open_bridge)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--set-browser", choices=MODES, help="who opens the Colab tab on the next connect")
+    ap.add_argument("--print-url", action="store_true", help="print the last bridge URL")
+    a = ap.parse_args(argv)
+    if a.set_browser:
+        _write_private(mode_file(), a.set_browser + "\n")
+        print(f"browser mode: {a.set_browser}")
+        return
+    if a.print_url:
+        try:
+            print(url_file().read_text().strip())
+        except OSError:
+            sys.exit("no bridge URL yet: call open_colab_browser_connection first")
+        return
     import colab_mcp
     import colab_mcp.session as session
 
-    path = os.environ.get("COLAB_MCP_NOTEBOOK") or DEFAULT
-    if not path.startswith("/"):
-        path = "/" + path
-    if not hasattr(session, "SCRATCH_PATH"):
-        sys.exit("colab_mcp.session has no SCRATCH_PATH: colab-mcp changed; update this launcher")
-    session.SCRATCH_PATH = path
+    patch(session)
     colab_mcp.main()
 
 

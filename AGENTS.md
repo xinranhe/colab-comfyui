@@ -16,7 +16,8 @@ Design background: `docs/DESIGN.md`.
    (`wait --timeout 270`) and report progress to the user between slices.
 3. **Don't release the runtime** (`teardown --unassign`) unless the user asks. Remind them it bills while
    connected (~1.9 compute units/hour on L4) when you finish.
-4. **Never put secrets in cell text** (tokens, rclone config). The repo is public; never commit them either.
+4. **Never put secrets in cell text or chat** (tokens, rclone config, the colab-mcp bridge URL with its
+   `mcpProxyToken`). The repo is public; never commit them either.
 5. **One JSON line per command.** The last line of every `ccw` command is a JSON object with `"ok"`.
    On `"ok": false`, read `"error"` and fix the cause; don't retry blindly.
 6. **No kernel state.** Reconnecting opens a new empty notebook on the same runtime. Everything `ccw` needs
@@ -46,8 +47,50 @@ What happens (live test 2026-12-03, GitHub notebook):
    cell returns `NVIDIA L4` (52 GiB RAM, 12 vCPU, 235 GB disk free). The bootstrap cell and `ccw doctor`
    work unchanged.
 
-So before the first cell, tell the human to watch for the warning and click *Run anyway*. If the runtime
-comes up as CPU anyway, ask them to pick L4 via Runtime → Change runtime type.
+So before the first cell, someone must handle the warning (*Run anyway*). If the runtime comes up as CPU
+anyway, someone picks L4 via Runtime → Change runtime type. Who does it depends on your tools:
+
+#### Who handles the Colab tab
+
+colab-mcp accepts **one** browser connection. By default it opens the tab in the user's normal browser,
+which you usually cannot click in. Pick the first case that fits:
+
+**A. You can drive a browser that is signed in to the user's Google account** (Claude in Chrome; another
+agent's browser tool; a built-in browser pane only if it is signed in to Google). Do it yourself:
+
+1. Before connecting, in a local shell: `python3 tools/colab_mcp_launcher.py --set-browser none`
+   (colab-mcp will then not pop a tab; the mode is re-read on every connect, no restart needed).
+2. Call `open_colab_browser_connection`. It writes the URL, waits ~60 s for a tab that won't come, and
+   returns `false`; that's expected. (If your client runs tool calls in parallel you may do step 3 meanwhile.)
+3. `python3 tools/colab_mcp_launcher.py --print-url` and open that URL in **your own** browser tab. The URL
+   contains a local bridge token: don't paste it into chat, files or commits.
+4. Handle the tab (screenshot or read the page first; act only on what you see):
+   - colab-mcp's prompt to connect to the local MCP server, if shown → accept.
+   - "Warning: This notebook was not authored by Google" → **Run anyway**, only if the address is this repo's
+     runtime notebook (`/github/xinranhe/colab-comfyui/blob/main/notebooks/runtime_l4.ipynb`) or the notebook
+     the user configured in `COLAB_MCP_NOTEBOOK`. Any other notebook: stop and ask the human.
+   - **Connect** (top right) if the runtime isn't attached; Runtime → Change runtime type → **L4** if it
+     came up as CPU.
+   - "Too many sessions" → ask the human before ending another session (that kills its runtime and any
+     unsaved work there), unless they already said to.
+   - Never: sign in or type credentials, buy compute units or change the plan, change sharing, or click
+     through dialogs you don't understand. Ask the human instead.
+5. Call `open_colab_browser_connection` again: it returns `true` once your tab is attached, and the
+   notebook tools (`get_cells`, `run_code_cell`, …) appear. Continue with step 1 (bootstrap).
+6. When you finish, restore the default for agents without a browser:
+   `python3 tools/colab_mcp_launcher.py --set-browser system`.
+
+**B. You have computer use (desktop control).** Leave the mode at `system` and call
+`open_colab_browser_connection`; the tab opens in the user's browser. If your computer-use tool lets you
+click in that browser, follow the same rules as case A (step 4) in that tab. Many setups grant browsers
+**read-only** (e.g. Claude Code desktop): then use screenshots only to see which dialog is up, and tell the
+human exactly which button to press (case C).
+
+**C. No browser or desktop control: ask the human's help.** Leave the mode at `system`. Before running the
+first cell, tell the human what will appear and what to click: the MCP connect prompt (accept), *Run
+anyway*, Connect, L4 if it shows CPU, and to end an old session if "Too many sessions" appears. Then wait
+for their answer through your client's way of asking the user. When a cell comes back empty, ask what the
+tab shows rather than retrying in a loop.
 
 Connection trouble (seen in practice):
 - `run_code_cell` returns `{"outputs": []}` and `get_cells` shows `"execution_count": null` → the tab has
