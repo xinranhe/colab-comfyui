@@ -35,5 +35,5 @@ outputs:
 
 expect:
   first_run_s: 290     # includes model load; measured 234.5 s (2026-12-03) and 285.8 s (fresh VM, 2026-12-04) on L4
-  steady_s: 165        # upstream measurement
+  steady_s: 165        # measured 162.9 s on L4 2026-12-04 (upstream: 165.4 s)
   vram_gb: 22

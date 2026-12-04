@@ -29,8 +29,12 @@ Design background: `docs/DESIGN.md`.
 Call `open_colab_browser_connection` (load the `colab-mcp` tools first if your client defers them). The
 notebook it opens may hold one empty cell: reuse it (`update_cell` + `run_code_cell`) or add cells.
 
-The tab it opens starts **without a runtime**. The human picks the type once (Runtime → Change runtime type →
-L4) and clicks Connect. Ask them to keep only this one Colab tab open.
+This repo's `.mcp.json` starts colab-mcp through `tools/colab_mcp_launcher.py`, which opens
+`notebooks/runtime_l4.ipynb` (metadata: L4, high-RAM) instead of the blank scratch notebook, so the first cell
+you run should attach an L4 with no clicks. Override with `COLAB_MCP_NOTEBOOK` (e.g. `/drive/<file-id>` for
+a copy in the user's Drive, or `/notebooks/empty.ipynb`). If the tab shows a "notebook not authored by Google"
+warning, the human clicks *Run anyway* once. If the runtime still comes up as CPU, ask the human to pick L4 via
+Runtime → Change runtime type. Ask them to keep only this one Colab tab open.
 
 Connection trouble (seen in practice):
 - `run_code_cell` returns `{"outputs": []}` and `get_cells` shows `"execution_count": null` → the tab has
@@ -124,7 +128,7 @@ Don't run it yourself through the MCP (its output is the base64 video).
 
 | id | What | Time on L4 |
 |---|---|---|
-| `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~165 s after (upstream figure) |
+| `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~163 s after (measured 162.9 s) |
 
 Setup on a fresh L4 measured 2026-12-04: ComfyUI install + 39 GiB of models ≈ 2.5 min; a re-run that only
 verifies cached files ≈ 25 s.
