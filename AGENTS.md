@@ -170,6 +170,31 @@ p = {"prompt": "…any text…", "seed": 42}
 Batches: `--example all` (from the workflow's `examples.json`), or `--batch /path/list.json` (a list of
 param objects, optional `"name"` per item). Add `--wait 270` to submit and wait in one cell.
 
+File inputs (params of type `image` / `video` / `audio`, see `ccw workflows <id>`) take:
+- a path on the runtime: absolute, or relative to the cwd or the repo. Sample inputs ship in
+  `assets/inputs/` (`watch.png`, `watch_detail.png`, `morph_start.png`, `morph_end.png`, `subject.png`,
+  `pavilion.png`, `motion_24fps.mp4`, `pulse.flac`; regenerate with `tools/make_sample_inputs.py`);
+- `job:<id>`: the output of a finished job. For an image param fed from a video job that is its **last
+  frame** (`job:<id>:first` or `job:<id>:<N>` for others), which chains shots.
+
+`ccw` uploads the file into ComfyUI's `input/` under a content-hashed name. To use the user's own files,
+get them onto the runtime first (Drive transfer is not built yet; ask the human). Optional file params
+(`ref2va`'s three references, `edit`'s `image2`) can be left out: their nodes are removed from the graph.
+
+Storyboard (several shots joined, as upstream's v5): render each shot, wait, then chain and join.
+
+```python
+!python -m ccw run minimax-h3/i2v --example storyboard_01_reveal --wait 270
+# … wait until success; then start shot 2 from shot 1's last frame (or use the example's own keyframe)
+!python -m ccw run minimax-h3/i2v --set image=job:<shot1> --set prompt="…" --wait 270
+!python -m ccw run minimax-h3/flf2v --example storyboard_03_finish --wait 270
+!python -m ccw concat <shot1> <shot2> <shot3> --crossfade 0.25
+```
+
+`concat` re-encodes to H.264 + AAC 32 kHz stereo, hard-cuts the video and crossfades the audio over
+`--crossfade` s at each cut; it prints the probe of the joined file. A `job:` input must name a job that
+already finished, so submit chained shots one at a time (not in one `--batch`).
+
 `run` returns job ids (`r-MMDD-HHMMSS-xxxx`). Then:
 
 ```python
@@ -192,6 +217,7 @@ Verify the probe matches what the user asked for before you report success.
 | `ccw cancel <job>` | drop a queued job or interrupt the running one |
 | `ccw comfy log --lines 40` | ComfyUI log tail (errors, OOM) |
 | `ccw comfy restart` | restart ComfyUI (default args `--lowvram`) |
+| `ccw concat <jobs or paths…> [--crossfade 0.25] [--out p]` | join videos; audio crossfaded at the cuts |
 | `ccw thumb <job or path> --max-side 256` | small JPEG contact sheet as base64 (decode locally, then view) |
 | `ccw teardown [--unassign]` | stop ComfyUI; `--unassign` releases the runtime (only if asked) |
 
@@ -203,12 +229,28 @@ Don't run it yourself through the MCP (its output is the base64 video).
 | id | What | Time on L4 |
 |---|---|---|
 | `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~163 s after (measured 162.9 s) |
+| `minimax-h3/i2v` | `image` (first frame) + text → video + audio | not measured; expect ≈ t2v |
+| `minimax-h3/flf2v` | `first_frame` + `last_frame` + text → transition video + audio | not measured; expect ≈ t2v |
+| `minimax-h3/ref2va` | optional `ref_image` (<Picture 1>), `ref_video` (<Video 1>, its sound <Audio 1>), `ref_audio` → video + audio; own DiT, 4-step LoRA | not measured |
+| `minimax-h3-image/t2i` | text → image, 2048×2048 default, 6 steps | not measured in ComfyUI (upstream sd.cpp: 158 s) |
+| `minimax-h3-image/edit` | `image` (<Picture 1>), optional `image2` (<Picture 2>) + instruction → image | not measured in ComfyUI (upstream sd.cpp: 226 s) |
+
+Every workflow has named examples (`--example <name>` / `all`) wired to the sample inputs. Models are shared
+where possible: t2v/i2v/flf2v use the same files (≈ 39 GiB); ref2va adds its DiT + LoRA (≈ 21 GiB);
+the image workflows add the H3-Image DiT + VAE (≈ 21 GiB) and reuse the H3 text encoder. Everything fits
+the L4 runtime's disk (235 GB). Switching between workflows that use different DiTs reloads the model
+(the first render after a switch is slower). The workflows other than t2v have only been tested offline
+(`pytest`): the first Colab run of each is also its smoke test, so check the result and record timings in
+its `workflow.yaml` `expect`.
 
 Setup on a fresh L4 measured 2026-12-04: ComfyUI install + 39 GiB of models ≈ 2.5 min; a re-run that only
 verifies cached files ≈ 25 s.
 
 Prompting H3: one paragraph covering subject, camera movement, lighting, then the soundscape
-(diegetic sounds, ambience). `length` is frames at 24 fps, rounded up to 17k+5 (124 ≈ 5.2 s).
+(diegetic sounds, ambience). `length` is frames at 24 fps, rounded up to 17k+5 (124 ≈ 5.2 s). For i2v and
+flf2v, say what must stay unchanged ("preserve the dial and proportions"). Reference inputs are named in
+the prompt with `<Picture N>` / `<Video N>` / `<Audio N>`; a reference video's own soundtrack takes
+`<Audio 1>`. H3-Image wants a detailed English description; edits say what to keep and what to change.
 
 ## Adding or changing a workflow
 
@@ -216,14 +258,22 @@ A workflow is a folder `workflows/<group>/<name>/`:
 - `workflow.api.json`: ComfyUI **API-format** graph (ComfyUI menu: Export (API)). UI-format files are rejected.
 - `workflow.yaml`: `requires` (gpu, node types, custom nodes), `models` (registry id + node/input binding),
   `params` (name → node/input, type, default, transform), `outputs` (save node + `prefix_input`), `expect`.
-- `examples.json` (optional): named param sets.
+  File params use `type: image|video|audio` and bind the loader's file input (`LoadImage.image`,
+  `LoadVideo.file`, `LoadAudio.audio`). `optional: true` lets a file be left out: the loader node (or the
+  nodes listed in `drop:`) and everything linked only to it are pruned, as are dotted dynamic inputs such
+  as `ref_images.ref_image_0` that pointed at it. Otherwise mark it `required: true`.
+- `examples.json` (optional): named param sets; file inputs point at `assets/inputs/…`.
 
 Models go in `models/registry.yaml` once (Hugging Face repo, file, exact size, variants by CUDA/VRAM) and
-are shared by every workflow. Copy `workflows/minimax-h3/t2v/` as a template. Then:
+are shared by every workflow. Copy `workflows/minimax-h3/t2v/` (text only) or `minimax-h3/i2v/` (file
+input) as a template. Then:
 
 ```bash
 .venv/bin/python -m pytest -q        # offline: every workflow loads, params/models bind to real nodes
 ```
+
+Add the new id to `ALL` in `tests/test_all_workflows.py`: it then renders every example (CUDA 12 and 13
+model variants), uploads its inputs to a fake ComfyUI and checks the graph's links.
 
 and run a smoke render on Colab; record measured timings under `expect`.
 

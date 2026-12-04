@@ -62,8 +62,9 @@ colab-comfyui/
 │   ├── media.py       # probe (mp4/png), thumbnails, contact sheet, notebook preview
 │   └── transfer.py    # pluggable backends: drive, hf, url, tunnel (see §6)
 ├── workflows/                    # reusable, versioned workflow packages (see §4)
-│   └── minimax-h3/
-│       ├── t2v/      i2v/      flf2v/      ref2va/      image-t2i/      image-edit/
+│   ├── minimax-h3/        t2v/  i2v/  flf2v/  ref2va/
+│   └── minimax-h3-image/  t2i/  edit/
+├── assets/inputs/                # small synthetic sample inputs for the examples
 ├── models/registry.yaml          # shared model catalog (id → HF repo/file/size/subdir/variants)
 ├── notebooks/ccw_bootstrap.ipynb # thin human notebook: same commands as agents, one per cell
 ├── tools/                        # local-only helpers (import a UI workflow, offline validate)
@@ -231,7 +232,9 @@ pointers so instructions don't drift.
 
 1. **Core + H3 T2V**: `ccw` package (doctor, setup, run, wait, status, outputs), registry, `minimax-h3/t2v`,
    AGENTS.md + skill. Done when a fresh agent session reproduces today's smoke test from AGENTS.md alone.
-2. **More H3 + transfer**: i2v / flf2v / ref2va / image-t2i / image-edit; Drive + HF backends; `ccw-local`.
+2. **More H3 + transfer**: i2v / flf2v / ref2va / image t2i / image edit, file inputs (paths, `job:` chaining),
+   `ccw concat` — ported and tested offline 2026-12-03, not yet run on Colab. Still to do: Drive + HF
+   transfer backends, `ccw-local`.
 3. **Generic workflows**: `import-ui`, custom nodes, tunnel UI, batch files, offline tests in CI.
 
 ## 11. Decisions and open items

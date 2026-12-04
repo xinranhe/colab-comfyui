@@ -1,0 +1,43 @@
+id: minimax-h3/i2v
+title: MiniMax H3 image to video (first frame) with 32 kHz stereo audio
+description: >
+  Animates a start image. Same 8-step Turbo sampler as t2v. Describe the motion, camera and sound, and
+  say what must stay unchanged. The image is resized to width x height (960x544 by default), so use a
+  16:9-ish picture. `image` may be a file or `job:<id>` (a video job: its last frame; `job:<id>:first`
+  for its first frame), which chains shots.
+source: kuhung/minimax-h3-colab-workflow@9c77d82 workflows/h3_i2v_production.json
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [LoadImage, MiniMaxH3ImageToVideo, BasicGuider, RandomNoise, KSamplerSelect, BasicScheduler,
+          SamplerCustomAdvanced, VAEDecode, VAEDecodeAudio, CreateVideo, SaveVideo]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3.dit,         bind: {node: "1",  input: unet_name}}
+  te:        {id: h3.te,          bind: {node: "2",  input: clip_name}}
+  vae_video: {id: h3.vae.video,   bind: {node: "4",  input: vae_name}}
+  vae_audio: {id: h3.vae.audio,   bind: {node: "11", input: vae_name}}
+  lora:      {id: h3.lora.turbo8, bind: {node: "10", input: lora_name}}
+
+params:
+  prompt:  {node: "6",  input: prompt, type: str, required: true,
+            help: "Motion, camera and sound; what must stay unchanged"}
+  image:   {node: "20", input: image, type: image, required: true,
+            help: "First frame: a file on the runtime (repo-relative ok) or job:<id>[:first|last|N]"}
+  width:   {node: "6",  input: width,  type: int, default: 960, multiple_of: 32}
+  height:  {node: "6",  input: height, type: int, default: 544, multiple_of: 32}
+  length:  {node: "6",  input: length, type: int, default: 124, transform: align_17k_plus_5,
+            help: "Frames at 24 fps; rounded up to 17k+5"}
+  seed:    {node: "14", input: noise_seed, type: int, default: random}
+  steps:   {node: "16", input: steps, type: int, default: 8}
+  sampler: {node: "15", input: sampler_name, type: str, default: res_multistep}
+  fps:     {node: "13", input: fps, type: float, default: 24.0}
+
+outputs:
+  video: {node: "9", kind: video, prefix_input: filename_prefix}
+
+expect:   # same DiT, sampler and size as t2v; not yet measured separately
+  first_run_s: 290
+  steady_s: 170
+  vram_gb: 22

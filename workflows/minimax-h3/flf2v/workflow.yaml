@@ -1,0 +1,44 @@
+id: minimax-h3/flf2v
+title: MiniMax H3 first + last frame to video with 32 kHz stereo audio
+description: >
+  Generates the motion between a start and an end image (transitions, morphs, pull-backs). Describe
+  how one becomes the other. Both images are resized to width x height. Either may be `job:<id>`
+  (a video job's last frame, or `job:<id>:first`).
+source: kuhung/minimax-h3-colab-workflow@9c77d82 workflows/h3_flf2v_production.json
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [LoadImage, MiniMaxH3ImageToVideo, BasicGuider, RandomNoise, KSamplerSelect, BasicScheduler,
+          SamplerCustomAdvanced, VAEDecode, VAEDecodeAudio, CreateVideo, SaveVideo]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3.dit,         bind: {node: "1",  input: unet_name}}
+  te:        {id: h3.te,          bind: {node: "2",  input: clip_name}}
+  vae_video: {id: h3.vae.video,   bind: {node: "4",  input: vae_name}}
+  vae_audio: {id: h3.vae.audio,   bind: {node: "11", input: vae_name}}
+  lora:      {id: h3.lora.turbo8, bind: {node: "10", input: lora_name}}
+
+params:
+  prompt:      {node: "6",  input: prompt, type: str, required: true,
+                help: "The transition from first to last frame, camera and sound"}
+  first_frame: {node: "20", input: image, type: image, required: true,
+                help: "Start image: file or job:<id>[:first|last|N]"}
+  last_frame:  {node: "21", input: image, type: image, required: true,
+                help: "End image: file or job:<id>[:first|last|N]"}
+  width:   {node: "6",  input: width,  type: int, default: 960, multiple_of: 32}
+  height:  {node: "6",  input: height, type: int, default: 544, multiple_of: 32}
+  length:  {node: "6",  input: length, type: int, default: 124, transform: align_17k_plus_5,
+            help: "Frames at 24 fps; rounded up to 17k+5"}
+  seed:    {node: "14", input: noise_seed, type: int, default: random}
+  steps:   {node: "16", input: steps, type: int, default: 8}
+  sampler: {node: "15", input: sampler_name, type: str, default: res_multistep}
+  fps:     {node: "13", input: fps, type: float, default: 24.0}
+
+outputs:
+  video: {node: "9", kind: video, prefix_input: filename_prefix}
+
+expect:   # not yet measured on L4
+  first_run_s: 300
+  steady_s: 175
+  vram_gb: 22

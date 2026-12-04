@@ -1,0 +1,36 @@
+id: minimax-h3-image/edit
+title: MiniMax H3-Image instruction edit (<Picture 1>, <Picture 2>)
+description: >
+  Edits <Picture 1> as the prompt says (keep / change), optionally using <Picture 2> as a second reference. Set width/height to the source aspect ratio (multiples of 32). Inputs may be files or job:<id> (an image job's output, or a video job's last frame). Upstream measured 226 s for a 2048x2048 edit on L4 with sd.cpp.
+source: kuhung/minimax-h3-colab-workflow@9c77d82 scripts/demo_h3_image.py (build_comfyui_workflow)
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [LoadImage, UNETLoader, CLIPLoader, VAELoader, MiniMaxH3ImageConditioning, ConditioningZeroOut, KSampler, VAEDecode, SaveImage]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3img.dit, bind: {node: "1", input: unet_name}}
+  te:        {id: h3.te,     bind: {node: "2", input: clip_name}}
+  vae:       {id: h3img.vae, bind: {node: "3", input: vae_name}}
+
+params:
+  prompt:  {node: "4", input: prompt, type: str, required: true,
+            help: "Detailed English description; name inputs <Picture 1>, <Picture 2>"}
+  image:   {node: "10", input: image, type: image, required: true,
+            help: "Image to edit (<Picture 1>): file or job:<id>"}
+  image2:  {node: "11", input: image, type: image, optional: true,
+            help: "Optional second reference (<Picture 2>)"}
+  width:   {node: "4", input: width,  type: int, default: 2048, multiple_of: 32}
+  height:  {node: "4", input: height, type: int, default: 2048, multiple_of: 32}
+  seed:    {node: "6", input: seed, type: int, default: random}
+  steps:   {node: "6", input: steps, type: int, default: 6}
+  sampler: {node: "6", input: sampler_name, type: str, default: euler}
+
+outputs:
+  image: {node: "8", kind: image, prefix_input: filename_prefix}
+
+expect:   # ComfyUI path not yet run on Colab; upstream sd.cpp on L4: t2i 158 s, edit 226 s at 2048x2048
+  first_run_s: 400
+  steady_s: 240
+  vram_gb: 22

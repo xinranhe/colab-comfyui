@@ -161,6 +161,23 @@ def cmd_thumb(a) -> dict:
     return {"ok": True, "path": target, **thumbnail_b64(target, max_side=a.max_side, frames=a.frames)}
 
 
+def cmd_concat(a) -> dict:
+    """Join finished video jobs (or files) into one clip, audio crossfaded at the cuts."""
+    from . import media, paths
+    clips = []
+    for t in a.clips:
+        if Path(t).exists():
+            clips.append(t)
+            continue
+        rec = jobs.load(t.removeprefix("job:"))
+        outs = [o for o in rec.get("outputs") or [] if o.get("type", "output") == "output"]
+        if rec.get("status") != "success" or not outs:
+            return {"ok": False, "error": f"{t}: job is {rec.get('status')!r} with no outputs; wait for it first"}
+        clips.append(outs[0]["path"])
+    dest = Path(a.out) if a.out else paths.comfy_root() / "output" / "ccw" / f"{jobs.new_id('c')}.mp4"
+    return {"ok": True, "inputs": clips, **media.concat(clips, dest, crossfade_s=a.crossfade)}
+
+
 def cmd_comfy(a) -> dict:
     if a.action == "start":
         return {"ok": True, **runtime.start_comfy(extra_args=a.args or None)}
@@ -227,6 +244,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--max-side", type=int, default=256)
     s.add_argument("--frames", type=int, default=4)
 
+    s = sub.add_parser("concat", help="join video jobs/files in order; audio crossfades at the cuts")
+    s.add_argument("clips", nargs="+", help="job ids or video paths, in order")
+    s.add_argument("--crossfade", type=float, default=0.25, help="audio crossfade seconds (0 = hard cut)")
+    s.add_argument("--out", help="output path (default ComfyUI/output/ccw/c-<id>.mp4)")
+
     s = sub.add_parser("comfy", help="start | stop | restart | log")
     s.add_argument("action", choices=["start", "stop", "restart", "log"])
     s.add_argument("--lines", type=int, default=20)
@@ -242,7 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {"doctor": cmd_doctor, "workflows": cmd_workflows, "setup": cmd_setup, "run": cmd_run,
             "wait": cmd_wait, "status": cmd_status, "outputs": cmd_outputs, "cancel": cmd_cancel,
-            "thumb": cmd_thumb, "comfy": cmd_comfy, "teardown": cmd_teardown}
+            "thumb": cmd_thumb, "concat": cmd_concat, "comfy": cmd_comfy, "teardown": cmd_teardown}
 
 
 def main(argv: list[str] | None = None) -> int:

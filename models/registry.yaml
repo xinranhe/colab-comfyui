@@ -67,3 +67,43 @@ models:
       - when: {}
         file: loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors
         size: 1956192992
+
+  # Reference-to-video (MiniMaxH3ReferenceToVideo): its own DiT + 4-step LoRA; TE and VAEs are shared.
+  h3.dit.ref2va:
+    repo: Comfy-Org/MiniMax-H3
+    subdir: diffusion_models
+    variants:
+      - when: {cuda: ">=13"}
+        file: diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
+        size: 20970379616
+      - when: {}
+        file: diffusion_models/minimax_h3_ref2va_pruned_fp8_scaled.safetensors
+        size: 20958205608
+
+  h3.lora.ref2v_turbo4:
+    repo: Comfy-Org/MiniMax-H3
+    subdir: loras
+    variants:
+      - when: {}
+        file: loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors
+        size: 1956193000
+
+  # MiniMax-H3-Image (T2I + edit). Text encoder: h3.te (byte-identical nvfp4_awq file in both repos).
+  h3img.dit:
+    repo: Comfy-Org/MiniMax-H3-Image
+    subdir: diffusion_models
+    variants:
+      - when: {cuda: ">=13"}
+        file: diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
+        size: 20979314802
+      - when: {}   # no fp8 build published; w4a8 is the one that fits 24 GB (not yet run on Colab)
+        file: diffusion_models/minimax_h3_image_pruned_w4a8.safetensors
+        size: 12549794530
+
+  h3img.vae:
+    repo: Comfy-Org/MiniMax-H3-Image
+    subdir: vae
+    variants:
+      - when: {}
+        file: vae/minimax_h3_image_vae_fp16.safetensors
+        size: 1168505312

@@ -14,13 +14,19 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 
 
-def object_info_for(graph: dict) -> dict:
-    """Fake /object_info: every class in `graph`, every literal input required (enums for *_name)."""
+def object_info_for(*graphs: dict) -> dict:
+    """Fake /object_info for the classes in `graphs`: literal inputs required (enums for *_name), linked
+    inputs optional (they differ between e.g. t2v and i2v), dotted dynamic inputs not listed."""
     info: dict = {}
-    for node in graph.values():
-        req = info.setdefault(node["class_type"], {"input": {"required": {}, "optional": {}}})["input"]["required"]
+    for node in (n for g in graphs for n in g.values()):
+        spec = info.setdefault(node["class_type"], {"input": {"required": {}, "optional": {}}})["input"]
+        req = spec["required"]
         for k, v in node["inputs"].items():
-            if k.endswith("_name") and k != "sampler_name":
+            if "." in k:
+                continue
+            if isinstance(v, list):
+                spec["optional"][k] = ["*"]
+            elif k.endswith("_name") and k != "sampler_name":
                 req.setdefault(k, [[]])
                 if v not in req[k][0]:
                     req[k][0].append(v)
@@ -123,6 +129,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CCW_HOME", str(home))
     monkeypatch.setenv("CCW_COMFY_ROOT", str(comfy_root))
     monkeypatch.setenv("CCW_REPO", str(REPO))
+    monkeypatch.setenv("CCW_POLL_S", "0.05")
     home.mkdir()
     (home / "facts.json").write_text(json.dumps(
         {"gpu": "NVIDIA L4", "gpu_cc": 8.9, "vram_gb": 22.5, "cuda": "13.0", "torch": "2.14.1+cu130"}))
@@ -131,12 +138,16 @@ def env(tmp_path, monkeypatch):
 
 @pytest.fixture
 def fake_comfy(env, monkeypatch):
-    from ccw.workflow import load
-    graph = load("minimax-h3/t2v").graph
-    # registry may bind a different (CUDA-specific) filename than the vendored graph: offer all of them
-    info = object_info_for(graph)
-    info["UNETLoader"]["input"]["required"]["unet_name"][0].append(
-        "minimax_h3_fl2va_pruned_fp8_scaled.safetensors")
+    from ccw import models
+    from ccw.workflow import list_ids, load
+    info = object_info_for(*(load(w).graph for w in list_ids()))
+    # the registry may bind other (CUDA-specific) filenames than the vendored graphs: offer every variant
+    loaders = {"diffusion_models": ("UNETLoader", "unet_name"), "text_encoders": ("CLIPLoader", "clip_name"),
+               "vae": ("VAELoader", "vae_name"), "loras": ("LoraLoaderModelOnly", "lora_name")}
+    for m in models.load_registry()["models"].values():
+        cls, inp = loaders[m["subdir"]]
+        opts = info[cls]["input"]["required"][inp][0]
+        opts += [v["file"].rsplit("/", 1)[-1] for v in m["variants"] if v["file"].rsplit("/", 1)[-1] not in opts]
     fake = FakeComfy(env["comfy_root"], info)
     monkeypatch.setenv("CCW_COMFY_URL", fake.url)
     yield fake

@@ -52,7 +52,7 @@ class Workflow:
             "id": self.id,
             "title": self.manifest.get("title"),
             "description": (self.manifest.get("description") or "").strip(),
-            "params": {k: {x: v[x] for x in ("type", "default", "required", "help") if x in v}
+            "params": {k: {x: v[x] for x in ("type", "default", "required", "optional", "help") if x in v}
                        for k, v in self.params.items()},
             "models": self.model_ids,
             "outputs": list((self.manifest.get("outputs") or {}).keys()),
@@ -108,13 +108,35 @@ class Workflow:
             if spec.get("type") in FILE_TYPES:
                 if upload is None:
                     raise WorkflowError(f"param {name!r} is a file but no uploader was given")
-                val = upload(val)
+                val = upload(val, spec["type"])
             for target in spec.get("targets") or [{"node": spec["node"], "input": spec["input"]}]:
                 set_input(str(target["node"]), target["input"], val, f"param {name}")
+        # Optional file inputs left out: remove their loader node(s) and everything wired only to them
+        dropped = [str(n) for name, spec in self.params.items()
+                   if spec.get("optional") and name not in values for n in spec.get("drop", [spec["node"]])]
+        if dropped:
+            prune(g, dropped)
         for out_name, o in (self.manifest.get("outputs") or {}).items():
             if o.get("prefix_input"):
                 set_input(str(o["node"]), o["prefix_input"], f"{output_prefix}/{out_name}", f"output {out_name}")
         return g
+
+
+def prune(g: dict, node_ids: list[str]) -> None:
+    """Delete nodes, then any link to them. A dotted (dynamic, optional) input that loses its link is
+    removed; a node that loses a plain input can't run, so it is deleted too (cascading)."""
+    gone = [n for n in node_ids if n in g]
+    while gone:
+        for n in gone:
+            g.pop(n, None)
+        gone_set, gone = set(gone), []
+        for nid, node in list(g.items()):
+            for k, v in list((node.get("inputs") or {}).items()):
+                if isinstance(v, list) and len(v) == 2 and str(v[0]) in gone_set:
+                    if "." in k:
+                        del node["inputs"][k]
+                    elif nid not in gone:
+                        gone.append(nid)
 
 
 def load(workflow_id: str) -> Workflow:
@@ -145,13 +167,14 @@ def _enum_options(spec) -> list | None:
     return None
 
 
-def validate(graph: dict, object_info: dict) -> tuple[dict, list[str]]:
+def validate(graph: dict, object_info: dict, uploaded: set[str] | frozenset = frozenset()) -> tuple[dict, list[str]]:
     """Check a graph against /object_info. Returns (cleaned graph, warnings); raises on hard errors.
 
     - unknown node class        -> error (missing custom node or too-old ComfyUI)
     - input the node doesn't take -> dropped with a warning (version drift)
     - missing required input    -> error
-    - enum value not offered    -> error (e.g. model file not present in models/)
+    - enum value not offered    -> error (e.g. model file not present in models/); values in `uploaded`
+                                   (files just put in input/) are accepted, /object_info may predate them
     """
     g = copy.deepcopy(graph)
     errors, warnings = [], []
@@ -166,6 +189,10 @@ def validate(graph: dict, object_info: dict) -> tuple[dict, list[str]]:
         hidden = spec_in.get("hidden") or {}
         inputs = node.get("inputs") or {}
         for k in list(inputs):
+            # "group.name_N" keys are dynamic (autogrow) inputs, e.g. ref_images.ref_image_0 or
+            # images.image_1: /object_info doesn't list them individually, so never drop them.
+            if "." in k:
+                continue
             if k not in req and k not in opt and k not in hidden:
                 warnings.append(f"node {nid} ({ctype}): dropped input {k!r} not accepted by this ComfyUI")
                 del inputs[k]
@@ -175,7 +202,7 @@ def validate(graph: dict, object_info: dict) -> tuple[dict, list[str]]:
                 continue
             opts = _enum_options(spec)
             v = inputs[k]
-            if opts is not None and not isinstance(v, list) and v not in opts:
+            if opts is not None and not isinstance(v, list) and v not in opts and v not in uploaded:
                 shown = opts if len(opts) <= 12 else opts[:12] + ["..."]
                 errors.append(f"node {nid} ({ctype}): {k}={v!r} not available; options: {shown}")
     if errors:

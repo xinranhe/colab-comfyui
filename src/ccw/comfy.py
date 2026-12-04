@@ -81,16 +81,23 @@ class Client:
     def delete_pending(self, prompt_ids: list[str]) -> None:
         self.post("/queue", {"delete": prompt_ids})
 
-    def upload_image(self, path: Path, overwrite: bool = True) -> str:
-        """Upload a file into ComfyUI's input/ folder; returns the name to put in LoadImage."""
+    def upload_image(self, path: Path, overwrite: bool = True, content_name: bool = False) -> str:
+        """Upload a file (image, video or audio) into ComfyUI's input/ folder; returns the name to put in
+        LoadImage / LoadVideo / LoadAudio. content_name=True names it <stem>_<sha1[:10]><ext>, so two
+        different files with the same name never overwrite each other."""
         path = Path(path)
+        data = path.read_bytes()
+        name = path.name
+        if content_name:
+            import hashlib
+            name = f"{path.stem}_{hashlib.sha1(data).hexdigest()[:10]}{path.suffix.lower()}"
         boundary = uuid.uuid4().hex
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         parts = [
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\n"
             f"{'true' if overwrite else 'false'}\r\n".encode(),
-            (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{path.name}\"\r\n"
-             f"Content-Type: {ctype}\r\n\r\n").encode() + path.read_bytes() + b"\r\n",
+            (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\n"
+             f"Content-Type: {ctype}\r\n\r\n").encode() + data + b"\r\n",
             f"--{boundary}--\r\n".encode(),
         ]
         r = self._request("/upload/image", b"".join(parts),

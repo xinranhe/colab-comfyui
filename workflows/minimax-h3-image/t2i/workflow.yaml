@@ -1,0 +1,32 @@
+id: minimax-h3-image/t2i
+title: MiniMax H3-Image text to image
+description: >
+  Single image from a detailed English prompt. 6 steps, CFG 1.0 (distilled). Sizes are multiples of 32; upstream measured 2048x2048 on L4 (with sd.cpp, 158 s).
+source: kuhung/minimax-h3-colab-workflow@9c77d82 scripts/demo_h3_image.py (build_comfyui_workflow)
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [UNETLoader, CLIPLoader, VAELoader, MiniMaxH3ImageConditioning, ConditioningZeroOut, KSampler, VAEDecode, SaveImage]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3img.dit, bind: {node: "1", input: unet_name}}
+  te:        {id: h3.te,     bind: {node: "2", input: clip_name}}
+  vae:       {id: h3img.vae, bind: {node: "3", input: vae_name}}
+
+params:
+  prompt:  {node: "4", input: prompt, type: str, required: true,
+            help: "Detailed English description"}
+  width:   {node: "4", input: width,  type: int, default: 2048, multiple_of: 32}
+  height:  {node: "4", input: height, type: int, default: 2048, multiple_of: 32}
+  seed:    {node: "6", input: seed, type: int, default: random}
+  steps:   {node: "6", input: steps, type: int, default: 6}
+  sampler: {node: "6", input: sampler_name, type: str, default: euler}
+
+outputs:
+  image: {node: "8", kind: image, prefix_input: filename_prefix}
+
+expect:   # ComfyUI path not yet run on Colab; upstream sd.cpp on L4: t2i 158 s, edit 226 s at 2048x2048
+  first_run_s: 400
+  steady_s: 240
+  vram_gb: 22

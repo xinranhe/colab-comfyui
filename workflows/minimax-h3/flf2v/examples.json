@@ -1,0 +1,16 @@
+[
+  {
+    "name": "morph",
+    "first_frame": "assets/inputs/morph_start.png",
+    "last_frame": "assets/inputs/morph_end.png",
+    "seed": 302,
+    "prompt": "Seamless metamorphosis transition in a dark studio. The precision mechanical pocket watch movement on the obsidian pedestal smoothly unfolds its gear train, its metallic components dissolving into floating glowing rings and particles, reforming into a holographic quantum astrolabe in the exact same perspective and center anchor."
+  },
+  {
+    "name": "storyboard_03_finish",
+    "first_frame": "assets/inputs/watch_detail.png",
+    "last_frame": "assets/inputs/watch.png",
+    "seed": 503,
+    "prompt": "The camera smoothly pulls back from the dial close-up to reveal the complete watch, ending in a steady product shot. Preserve the same watch throughout. No dialogue."
+  }
+]

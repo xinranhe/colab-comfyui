@@ -1,6 +1,6 @@
 ---
 name: colab-comfy
-description: Run ComfyUI workflows (MiniMax H3 text-to-video with audio, and others in workflows/) on a Google Colab GPU runtime through the colab-mcp notebook tools. Use when the user wants to generate a video or image on Colab, set up or check the Colab runtime, add or port a ComfyUI workflow, or check render jobs.
+description: Run ComfyUI workflows (MiniMax H3 text/image/reference-to-video with audio, H3-Image text-to-image and edit, and others in workflows/) on a Google Colab GPU runtime through the colab-mcp notebook tools. Use when the user wants to generate a video or image on Colab, set up or check the Colab runtime, add or port a ComfyUI workflow, or check render jobs.
 ---
 
 # colab-comfy
@@ -19,5 +19,6 @@ connecting, bootstrap, setup, run, wait, inspect, adding workflows). Short versi
    - Neither: ask the human to accept the prompts, click *Run anyway* and Connect, and pick L4 if needed.
 2. Run the bootstrap cell from AGENTS.md (clone/pull, pip install, `ccw doctor`).
 3. `!python -m ccw setup <workflow> --wait 270`, then `!python -m ccw wait --timeout 270` until done.
-4. `!python -m ccw run <workflow> --set prompt="..."`, then `wait` in ≤270 s slices; check the probe JSON.
+4. `!python -m ccw run <workflow> --set prompt="..."` (file params: a runtime path, `assets/inputs/…`, or
+   `job:<id>` to chain), then `wait` in ≤270 s slices; check the probe JSON. `ccw concat` joins shots.
 5. Never print media bytes, bridge URLs or secrets into cells or chat; never release the runtime unless asked.

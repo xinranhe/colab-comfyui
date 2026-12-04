@@ -1,0 +1,49 @@
+id: minimax-h3/ref2va
+title: MiniMax H3 reference to video + audio (subject image, motion video, sound)
+description: >
+  Uses references instead of a first frame: a subject image (<Picture 1>), a motion/camera video
+  (<Video 1>, whose own soundtrack is <Audio 1>) and an extra audio clip (<Audio 2>, or <Audio 1> if
+  there is no video). Name them in the prompt with those tags. Each reference is optional; leave one
+  out and its nodes are removed from the graph. Uses its own ref2va DiT and a 4-step Turbo LoRA.
+source: kuhung/minimax-h3-colab-workflow@9c77d82 workflows/h3_ref2va_production.json
+
+requires:
+  gpu: {min_cc: 8.0, min_vram_gb: 22}
+  nodes: [LoadImage, LoadVideo, GetVideoComponents, LoadAudio, MiniMaxH3ReferenceToVideo, BasicGuider,
+          RandomNoise, KSamplerSelect, BasicScheduler, SamplerCustomAdvanced, VAEDecode, VAEDecodeAudio,
+          CreateVideo, SaveVideo]
+  custom_nodes: []
+
+models:
+  diffusion: {id: h3.dit.ref2va,        bind: {node: "1",  input: unet_name}}
+  te:        {id: h3.te,                bind: {node: "2",  input: clip_name}}
+  vae_video: {id: h3.vae.video,         bind: {node: "4",  input: vae_name}}
+  vae_audio: {id: h3.vae.audio,         bind: {node: "11", input: vae_name}}
+  lora:      {id: h3.lora.ref2v_turbo4, bind: {node: "10", input: lora_name}}
+
+params:
+  prompt:    {node: "6",  input: prompt, type: str, required: true,
+              help: "Refer to inputs as <Picture 1>, <Video 1>, <Audio 1>, <Audio 2>"}
+  ref_image: {node: "20", input: image, type: image, optional: true,
+              help: "Subject / identity reference (<Picture 1>)"}
+  ref_video: {node: "21", input: file, type: video, optional: true,
+              help: "Motion / camera reference (<Video 1>); its soundtrack becomes <Audio 1>"}
+  ref_audio: {node: "22", input: audio, type: audio, optional: true,
+              help: "Sound reference (<Audio 2> when a video is given, else <Audio 1>)"}
+  width:   {node: "6",  input: width,  type: int, default: 960, multiple_of: 32}
+  height:  {node: "6",  input: height, type: int, default: 544, multiple_of: 32}
+  length:  {node: "6",  input: length, type: int, default: 124, transform: align_17k_plus_5,
+            help: "Frames at 24 fps; rounded up to 17k+5"}
+  ref_image_size: {node: "6", input: ref_image_size, type: str, default: match}
+  seed:    {node: "14", input: noise_seed, type: int, default: random}
+  steps:   {node: "16", input: steps, type: int, default: 4}
+  sampler: {node: "15", input: sampler_name, type: str, default: res_multistep}
+  fps:     {node: "13", input: fps, type: float, default: 24.0}
+
+outputs:
+  video: {node: "9", kind: video, prefix_input: filename_prefix}
+
+expect:   # 4 steps instead of 8, plus reference encoding; not yet measured on L4
+  first_run_s: 300
+  steady_s: 140
+  vram_gb: 22

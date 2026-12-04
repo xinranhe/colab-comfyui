@@ -1,0 +1,20 @@
+[
+  {
+    "name": "watch",
+    "image": "assets/inputs/watch.png",
+    "seed": 301,
+    "prompt": "Cinematic macro commercial shot of a luxury mechanical watch. The second hand sweeps smoothly across the deep blue dial with precision mechanical ticks. Warm rim light sweeps across the sapphire crystal, revealing fine brushed steel texture. Slow clockwise arc push-in 30 degrees. The watch proportions and dial logo remain completely unchanged, no extra objects, no dialogue."
+  },
+  {
+    "name": "storyboard_01_reveal",
+    "image": "assets/inputs/watch.png",
+    "seed": 501,
+    "prompt": "Slow gentle camera push toward the watch. A warm highlight moves across the metal bezel. Preserve the dial, hands and watch geometry. No dialogue."
+  },
+  {
+    "name": "storyboard_02_detail",
+    "image": "assets/inputs/watch_detail.png",
+    "seed": 502,
+    "prompt": "Continue smoothly from the supplied first frame. Slowly push closer toward the watch dial. The second hand moves clockwise, a soft light sweeps across the crystal. Preserve all dial markings and proportions. No dialogue."
+  }
+]

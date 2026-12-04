@@ -175,12 +175,39 @@ def _alive(pid) -> bool:
 
 # ---------------------------------------------------------------- renders
 
-def _resolve_input_file(value: str) -> Path:
-    p = Path(value).expanduser()
-    if not p.is_absolute():
-        p = Path.cwd() / p
+SUFFIXES = {"image": {".png", ".jpg", ".jpeg", ".webp", ".bmp"},
+            "video": {".mp4", ".webm", ".mov", ".mkv", ".gif"},
+            "audio": {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".mp4"}}
+
+
+def resolve_input(value: str, kind: str) -> Path:
+    """Turn a file param value into a file on the runtime.
+
+    - `job:<id>`              first output of a finished job; for an image param fed from a video
+                              output, its last frame (chain shots / image -> video)
+    - `job:<id>:first`        ... its first frame instead
+    - absolute path, or a path relative to the current directory or the repo root
+      (sample inputs live in assets/inputs/)
+    """
+    if value.startswith("job:"):
+        parts = value.split(":")
+        rec = load(parts[1])
+        outs = [o for o in rec.get("outputs") or [] if o.get("type", "output") == "output"]
+        if rec.get("status") != "success" or not outs:
+            raise WorkflowError(f"{value}: job is {rec.get('status')!r} with no outputs yet; wait for it first")
+        src = Path(outs[0]["path"])
+        if kind == "image" and src.suffix.lower() in SUFFIXES["video"]:
+            which = parts[2] if len(parts) > 2 else "last"
+            return media.extract_frame(src, which, paths.home() / "derived" / f"{parts[1]}_{which}.png")
+        p = src
+    else:
+        p = Path(value).expanduser()
+        if not p.is_absolute():
+            p = next((c for c in (Path.cwd() / p, paths.repo_root() / p) if c.exists()), Path.cwd() / p)
     if not p.exists():
-        raise WorkflowError(f"input file {value!r} not found on the runtime")
+        raise WorkflowError(f"input file {value!r} not found on the runtime (tried cwd and repo root)")
+    if kind in SUFFIXES and p.suffix.lower() not in SUFFIXES[kind]:
+        raise WorkflowError(f"input {value!r} ({p.suffix}) is not a {kind} file")
     return p
 
 
@@ -194,13 +221,14 @@ def submit_render(workflow_id: str, params: dict, client: comfy.Client | None = 
     job_id = new_id("r")
     uploads = {}
 
-    def upload(v: str) -> str:
-        name = client.upload_image(_resolve_input_file(v))
+    def upload(v: str, kind: str) -> str:
+        # ComfyUI's /upload/image stores any file type into input/ (its UI uploads audio/video the same way)
+        name = client.upload_image(resolve_input(v, kind), content_name=True)
         uploads[v] = name
         return name
 
     graph = wf.render(values, facts(), output_prefix=f"ccw/{job_id}", upload=upload)
-    graph, warnings = validate(graph, client.object_info())
+    graph, warnings = validate(graph, client.object_info(), uploaded=set(uploads.values()))
     prompt_id = client.submit(graph)
     rec = save({"job": job_id, "kind": "render", "workflow": workflow_id, "params": values,
                 "prompt_id": prompt_id, "created": time.time(), "status": "queued", "note": note,
@@ -307,9 +335,10 @@ def _render_view(rec: dict) -> dict:
     return out
 
 
-def wait_jobs(job_ids: list[str], timeout: float = 270, poll: float = 5,
+def wait_jobs(job_ids: list[str], timeout: float = 270, poll: float | None = None,
               client: comfy.Client | None = None) -> dict:
     """Block until every job is terminal or `timeout` passes. Keep timeout under the MCP call limit."""
+    poll = poll if poll is not None else float(os.environ.get("CCW_POLL_S", "5"))
     client = client or comfy.Client()
     t_end = time.time() + timeout
     while True:

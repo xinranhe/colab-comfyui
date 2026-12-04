@@ -1,0 +1,16 @@
+[
+  {
+    "name": "subject_motion_audio",
+    "ref_image": "assets/inputs/subject.png",
+    "ref_video": "assets/inputs/motion_24fps.mp4",
+    "ref_audio": "assets/inputs/pulse.flac",
+    "seed": 303,
+    "prompt": "The camera replicates the precise 24fps orbiting push tracking of <Video 1>. The subject preserves the character identity, hair, and costume styling of <Picture 1>. Environmental soundscape syncs with the room ambience of <Audio 1>, layered with the deep sub-bass rhythmic pulse from <Audio 2>."
+  },
+  {
+    "name": "subject_only",
+    "ref_image": "assets/inputs/subject.png",
+    "seed": 304,
+    "prompt": "A slow cinematic orbit around the character from <Picture 1>, preserving identity, hair and costume styling, in a dim studio with cyan rim light. Soft room tone and a distant low synth drone, no dialogue."
+  }
+]

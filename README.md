@@ -5,8 +5,10 @@ Antigravity, …) through [colab-mcp](https://github.com/googlecolab/colab-mcp).
 
 - `src/ccw/`: CLI that runs inside the Colab runtime: installs ComfyUI, fetches models, submits workflows,
   tracks jobs. Every command prints one JSON line.
-- `workflows/`: workflow packages (API graph + `workflow.yaml` manifest). First one: `minimax-h3/t2v`
-  (MiniMax H3 text to video with 32 kHz stereo audio, ~4 min per 5 s clip on an L4).
+- `workflows/`: workflow packages (API graph + `workflow.yaml` manifest + examples). MiniMax H3 video with
+  32 kHz stereo audio: `minimax-h3/t2v` (~4 min per 5 s clip on an L4), `i2v`, `flf2v`, `ref2va`;
+  MiniMax H3-Image: `minimax-h3-image/t2i`, `edit`. `ccw concat` joins shots into a storyboard.
+- `assets/inputs/`: small synthetic sample inputs used by the examples (`tools/make_sample_inputs.py`).
 - `models/registry.yaml`: shared model catalog with CUDA-dependent variants.
 - [AGENTS.md](AGENTS.md): how agents use it. [docs/DESIGN.md](docs/DESIGN.md): design.
 
