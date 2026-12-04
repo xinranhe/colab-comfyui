@@ -91,14 +91,17 @@ def submit_setup(workflow_ids: list[str], comfy_ref: str | None = None, start_se
 
 def run_setup_worker(job_id: str) -> None:
     """Runs detached. Installs ComfyUI and downloads models in parallel, then starts the server."""
+    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     rec = load(job_id)
+    lock = threading.Lock()  # steps are recorded from parallel threads: serialize read-modify-write
 
-    def step(name: str, state: str, **extra):
-        r = load(job_id)
-        r["steps"][name] = {"state": state, "t": round(time.time() - r["created"], 1), **extra}
-        save(r)
+    def step(step_name: str, state: str, **extra):
+        with lock:
+            r = load(job_id)
+            r["steps"][step_name] = {"state": state, "t": round(time.time() - r["created"], 1), **extra}
+            save(r)
 
     def log(msg):
         print(time.strftime("[%H:%M:%S] ") + msg, flush=True)
@@ -120,8 +123,9 @@ def run_setup_worker(job_id: str) -> None:
             step("comfyui", "done", commit=commit)
 
         def do_model(spec):
+            step(f"model:{spec['id']}", "running", file=spec["name"])
             r = models.download(spec, log=log)
-            step(f"model:{spec['id']}", "done", name=spec["name"], cached=r["cached"])
+            step(f"model:{spec['id']}", "done", file=spec["name"], cached=r["cached"])
 
         # install_comfy uses `git init` + fetch + checkout, so it works even though the model
         # downloads below are already writing into ComfyUI/models/ in parallel.
