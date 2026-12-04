@@ -96,3 +96,15 @@ def test_verify_safetensors(tmp_path):
     p.write_bytes(p.read_bytes()[:-3])  # truncated
     assert not models.verify(p, None)
     assert not models.verify(tmp_path / "missing.safetensors", None)
+
+
+def test_progress_from_log():
+    from ccw.jobs import progress_from_log
+    prev = "100%|██████████| 8/8 [02:21<00:00, 17.6s/it]\nPrompt executed in 285.79 seconds\ngot prompt\n"
+    assert progress_from_log(prev) == {"last_log": "got prompt"}
+    sampling = prev + "Requested to load MiniMaxH3\n 50%|█████     | 4/8 [01:10<01:11, 17.79s/it]\n"
+    p = progress_from_log(sampling)
+    assert p["step"] == 4 and p["steps"] == 8 and p["phase"] == "sampling"
+    decoding = sampling + "100%|██████████| 8/8 [02:21<00:00, 17.6s/it]\n[INFO] Requested to load MiniMaxH3VideoVAE\n"
+    p = progress_from_log(decoding)
+    assert p["phase"] == "decoding" and p["last_log"] == "Requested to load MiniMaxH3VideoVAE"

@@ -218,13 +218,35 @@ def _short(values: dict) -> dict:
 _PROGRESS = re.compile(r"(\d+)%\|[^|]*\|\s*(\d+)/(\d+)")
 
 
-def _progress_from_log() -> dict | None:
-    text = runtime.tail(runtime.comfy_log_path(), 5)
-    hits = _PROGRESS.findall(text.replace("\r", "\n"))
+def progress_from_log(text: str) -> dict | None:
+    """Progress of the running prompt from ComfyUI's log: last sampler step (tqdm) plus the last
+    non-progress line, which says what happens outside sampling (model loading, VAE decode)."""
+    text = text.replace("\r", "\n")
+    cut = text.rfind("Prompt executed in")  # ignore the previous job's output
+    if cut != -1:
+        text = text[text.find("\n", cut) + 1:]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    out: dict = {}
+    hits = _PROGRESS.findall("\n".join(lines))
     if hits:
-        pct, done, total = hits[-1]
-        return {"step": int(done), "steps": int(total)}
-    return None
+        _, done, total = hits[-1]
+        out.update(step=int(done), steps=int(total))
+    others = [ln for ln in lines if not _PROGRESS.search(ln)]
+    if others:
+        last = re.sub(r"^\[\w+\]\s*", "", others[-1])
+        out["last_log"] = last[:160]
+        if out.get("step") and out["step"] == out.get("steps") and lines.index(others[-1]) > max(
+                i for i, ln in enumerate(lines) if _PROGRESS.search(ln)):
+            out["phase"] = "decoding"
+    if "step" in out and "phase" not in out:
+        out["phase"] = "sampling"
+    return out or None
+
+
+def _progress_from_log() -> dict | None:
+    return progress_from_log(runtime.tail(runtime.comfy_log_path(), 60))
 
 
 def state(job_id: str, client: comfy.Client | None = None, probe: bool = True) -> dict:

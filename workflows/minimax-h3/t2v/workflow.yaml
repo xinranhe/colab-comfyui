@@ -34,6 +34,6 @@ outputs:
   video: {node: "9", kind: video, prefix_input: filename_prefix}
 
 expect:
-  first_run_s: 240     # includes model load; measured 234.5 s on L4, 2026-12-03
+  first_run_s: 290     # includes model load; measured 234.5 s (2026-12-03) and 285.8 s (fresh VM, 2026-12-04) on L4
   steady_s: 165        # upstream measurement
   vram_gb: 22

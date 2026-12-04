@@ -29,6 +29,19 @@ Design background: `docs/DESIGN.md`.
 Call `open_colab_browser_connection` (load the `colab-mcp` tools first if your client defers them). The
 notebook it opens may hold one empty cell: reuse it (`update_cell` + `run_code_cell`) or add cells.
 
+The tab it opens starts **without a runtime**. The human picks the type once (Runtime → Change runtime type →
+L4) and clicks Connect. Ask them to keep only this one Colab tab open.
+
+Connection trouble (seen in practice):
+- `run_code_cell` returns `{"outputs": []}` and `get_cells` shows `"execution_count": null` → the tab has
+  no live runtime (still allocating, or a "Failed to fetch" / "Could not send execute message to runtime"
+  dialog). Ask the human to dismiss the dialog and click Reconnect. If it sits on "Connecting"/"Allocating",
+  ask them to end sessions (Runtime → Manage sessions) and connect again, or pick A100 if no L4 is free.
+- The `colab-mcp` notebook tools vanish ("Unknown tool") → the bridge tab was reloaded without its
+  `#mcpProxyToken=…&mcpProxyPort=…` fragment, or closed. Reloading the original bridge URL (with the
+  fragment) restores it; otherwise call `open_colab_browser_connection` again. Scratch-notebook tabs share
+  the same runtime, so files and a running ComfyUI survive; re-run the bootstrap cell.
+
 ### 1. Bootstrap + doctor (paste as one cell; safe to re-run any time)
 
 ```python
@@ -85,10 +98,11 @@ param objects, optional `"name"` per item). Add `--wait 270` to submit and wait 
 !python -m ccw wait --timeout 270
 ```
 
-`wait` with no ids waits for all unfinished jobs. Each job reports `status` (`queued` / `running` with
-`progress.step/steps` / `success` / `error` / `interrupted` / `lost`), `render_s`, and `outputs` with
-probe data (path, bytes, duration, resolution, fps, audio sample rate/channels). Verify the probe matches
-what the user asked for before you report success.
+`wait` with no ids waits for all unfinished jobs. Each job reports `status` (`queued` / `running` /
+`success` / `error` / `interrupted` / `lost`), `render_s`, and `outputs` with probe data (path, bytes,
+duration, resolution, fps, audio sample rate/channels). While running, `ccw status <job>` adds `progress`:
+`step`/`steps` of the sampler, `phase` (`sampling` or `decoding`) and `last_log` (e.g. a model load).
+Verify the probe matches what the user asked for before you report success.
 
 ### 4. Inspect / manage
 
@@ -110,7 +124,10 @@ Don't run it yourself through the MCP (its output is the base64 video).
 
 | id | What | Time on L4 |
 |---|---|---|
-| `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | ~235 s first clip (incl. model load), ~165 s after |
+| `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~165 s after (upstream figure) |
+
+Setup on a fresh L4 measured 2026-12-04: ComfyUI install + 39 GiB of models ≈ 2.5 min; a re-run that only
+verifies cached files ≈ 25 s.
 
 Prompting H3: one paragraph covering subject, camera movement, lighting, then the soundscape
 (diegetic sounds, ambience). `length` is frames at 24 fps, rounded up to 17k+5 (124 ≈ 5.2 s).
