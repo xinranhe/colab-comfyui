@@ -26,7 +26,7 @@ params:
 outputs:
   image: {node: "8", kind: image, prefix_input: filename_prefix}
 
-expect:   # ComfyUI path not yet run on Colab; upstream sd.cpp on L4: t2i 158 s, edit 226 s at 2048x2048
-  first_run_s: 400
-  steady_s: 240
+expect:   # measured on L4 2026-12-04, 2048x2048: 102.3 s incl. switching from the ref2va DiT
+  first_run_s: 110
+  steady_s: 60       # edit at the same size ran in 51.6 s with the model loaded
   vram_gb: 22

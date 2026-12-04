@@ -43,7 +43,7 @@ params:
 outputs:
   video: {node: "9", kind: video, prefix_input: filename_prefix}
 
-expect:   # 4 steps instead of 8, plus reference encoding; not yet measured on L4
-  first_run_s: 300
-  steady_s: 140
+expect:   # measured on L4 2026-12-04 with all three references: 393.7 s incl. model load (~100 s/step)
+  first_run_s: 400
+  steady_s: 330      # estimate: first run minus model load; not measured yet
   vram_gb: 22

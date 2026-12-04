@@ -4,8 +4,14 @@ This is the single source of instructions for any coding agent (Claude Code, Cod
 `CLAUDE.md`, `GEMINI.md` and `.claude/skills/colab-comfy/` only point here.
 
 The repo gives you `ccw`, a CLI that runs **inside a Google Colab GPU runtime** and drives a headless ComfyUI.
-You reach the runtime only through the `colab-mcp` tools (add / run / update / delete notebook cells).
-Design background: `docs/DESIGN.md`.
+You reach the runtime one of two ways:
+- **Google's Colab CLI** (`colab`, preferred when you can run local shell commands): allocates an L4, runs
+  code and moves files from the terminal. No browser tab, no clicks after a one-time sign-in. Recipe 0A.
+- **`colab-mcp`** notebook tools (fallback, e.g. for agents without a shell): a Colab tab in a browser that
+  someone has to click through once per runtime. Recipe 0B.
+
+The recipes below are written as notebook-cell lines (`!python -m ccw …`). With the CLI, send the same lines
+through `colab exec` (0A shows how). Design background: `docs/DESIGN.md`.
 
 ## Hard rules
 
@@ -14,10 +20,12 @@ Design background: `docs/DESIGN.md`.
    view a small JPEG, and only when the user wants a visual check.
 2. **Keep each cell under ~4.5 minutes.** Long work runs as background jobs. Wait in bounded slices
    (`wait --timeout 270`) and report progress to the user between slices.
-3. **Don't release the runtime** (`teardown --unassign`) unless the user asks. Remind them it bills while
-   connected (~1.9 compute units/hour on L4) when you finish.
+3. **Don't release the runtime** (`colab stop`, `teardown --unassign`) unless the user asks. Remind them it
+   bills while connected (measured 2.73 compute units/hour for an L4 through the CLI; `colab usage` shows
+   the live rate) when you finish.
 4. **Never put secrets in cell text or chat** (tokens, rclone config, the colab-mcp bridge URL with its
-   `mcpProxyToken`). The repo is public; never commit them either.
+   `mcpProxyToken`, the `colab-runtime-proxy-token=` that `colab` error messages print inside URLs). The repo
+   is public; never commit them either.
 5. **One JSON line per command.** The last line of every `ccw` command is a JSON object with `"ok"`.
    On `"ok": false`, read `"error"` and fix the cause; don't retry blindly.
 6. **No kernel state.** Reconnecting opens a new empty notebook on the same runtime. Everything `ccw` needs
@@ -25,7 +33,60 @@ Design background: `docs/DESIGN.md`.
 
 ## Recipes
 
-### 0. Connect
+### 0A. Connect with the Colab CLI (preferred)
+
+Verified 2026-12-04 with `google-colab-cli` 0.8.0: an L4 was granted in 44 s; setup, ref2va, H3-Image t2i
+and a chained edit all ran through it.
+
+One-time, on the machine the agent's shell runs on:
+
+```bash
+uv tool install google-colab-cli      # or: pip install google-colab-cli
+colab sessions                        # first run signs in (see below); afterwards lists sessions
+```
+
+The first `colab` command prints a Google sign-in URL and waits for a code. **The human does this**: open
+the URL in any browser (a phone works), approve, paste the code back. Run it in a terminal the human can
+type into (e.g. your client's terminal panel), never paste the URL or code into chat yourself. The token is
+kept in the OS keyring; later commands need nothing. `colab whoami` checks it (it prints the account email:
+don't repeat it).
+
+Per runtime (always name the session `-s ccw`):
+
+```bash
+colab new -s ccw --gpu L4             # ~45 s. Refused? Say so and ask; never fall back to T4 silently
+colab usage                           # compute-unit balance and current rate
+```
+
+Run anything by piping notebook-cell lines into `colab exec`; read the last line of its output (the JSON):
+
+```bash
+printf '%s\n' '!git clone -q https://github.com/xinranhe/colab-comfyui /content/colab-comfyui 2>/dev/null || git -C /content/colab-comfyui pull -q --ff-only' \
+  '!pip install -q -e /content/colab-comfyui' '!python -m ccw doctor' | colab exec -s ccw --timeout 120
+echo '!python -m ccw setup minimax-h3/t2v --wait 270' | colab exec -s ccw --timeout 120
+echo '!python -m ccw wait --timeout 270' | colab exec -s ccw --timeout 120
+```
+
+- **Params with quotes or long prompts:** write a JSON list of param objects locally, `colab upload` it, and
+  run it as a batch: `!python -m ccw run <workflow> --batch /content/jobs/<name>.json`. No shell quoting.
+- **Your own input files:** `echo '!mkdir -p /content/inputs' | colab exec -s ccw`, then
+  `colab upload -s ccw <local> /content/inputs/<name>` (the parent folder must exist, or upload fails with
+  HTTP 500), and pass `/content/inputs/<name>` as the file param.
+- **Results:** `python3 tools/ccw_pull.py [-s ccw] [job …] [--dest outputs]` downloads every finished
+  output (or only those jobs) to `<dest>/<job>/<file>` on the local machine, skips files already there, and
+  ends with a JSON line (`downloaded`, `skipped`, `failed`). `./outputs/` is git-ignored. One file by hand:
+  `colab download -s ccw <path from the probe JSON> <local path>`. Never print media into the exec output.
+- **Silence breaks the connection.** `colab exec` fails after `--timeout` seconds without output (default
+  30), and a call that stays silent for about a minute leaves the next `colab exec` hanging. `ccw wait`
+  (and `--wait`) prints a `[ccw] …` progress line every 20 s for this reason; keep `--timeout 120` and don't
+  run other long silent commands. A call has also hung after the session sat idle for a while. If an
+  `exec` hangs or every call times out: `colab restart-kernel -s ccw` (the VM, files, ccw jobs and the
+  detached ComfyUI server stay). Give your own `colab exec` calls a hard deadline in your shell tool so a
+  hang can't block you; `ccw_pull.py` does this and restarts the kernel once by itself.
+- `colab ssh` was refused (HTTP 403) on the test account; use `colab exec` with `!` lines instead.
+- `colab url -s ccw --open` gives the human a Colab tab on the same runtime (e.g. to watch a preview).
+
+### 0B. Connect through colab-mcp (fallback)
 
 Call `open_colab_browser_connection` (load the `colab-mcp` tools first if your client defers them). The
 notebook it opens may hold one empty cell: reuse it (`update_cell` + `run_code_cell`) or add cells.
@@ -231,17 +292,17 @@ Don't run it yourself through the MCP (its output is the base64 video).
 | `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~163 s after (measured 162.9 s) |
 | `minimax-h3/i2v` | `image` (first frame) + text → video + audio | not measured; expect ≈ t2v |
 | `minimax-h3/flf2v` | `first_frame` + `last_frame` + text → transition video + audio | not measured; expect ≈ t2v |
-| `minimax-h3/ref2va` | optional `ref_image` (<Picture 1>), `ref_video` (<Video 1>, its sound <Audio 1>), `ref_audio` → video + audio; own DiT, 4-step LoRA | not measured |
-| `minimax-h3-image/t2i` | text → image, 2048×2048 default, 6 steps | not measured in ComfyUI (upstream sd.cpp: 158 s) |
-| `minimax-h3-image/edit` | `image` (<Picture 1>), optional `image2` (<Picture 2>) + instruction → image | not measured in ComfyUI (upstream sd.cpp: 226 s) |
+| `minimax-h3/ref2va` | optional `ref_image` (<Picture 1>), `ref_video` (<Video 1>, its sound <Audio 1>), `ref_audio` → video + audio; own DiT, 4-step LoRA | 394 s first clip incl. model load (~100 s/step with all three references); steady not measured |
+| `minimax-h3-image/t2i` | text → image, 2048×2048 default, 6 steps | 102 s incl. switching models from ref2va |
+| `minimax-h3-image/edit` | `image` (<Picture 1>), optional `image2` (<Picture 2>) + instruction → image | 52 s right after t2i (model loaded) |
 
+Measured on an L4 on 2026-12-04 (setup of ref2va + t2i on a fresh VM, ComfyUI install included: 226 s).
 Every workflow has named examples (`--example <name>` / `all`) wired to the sample inputs. Models are shared
 where possible: t2v/i2v/flf2v use the same files (≈ 39 GiB); ref2va adds its DiT + LoRA (≈ 21 GiB);
 the image workflows add the H3-Image DiT + VAE (≈ 21 GiB) and reuse the H3 text encoder. Everything fits
 the L4 runtime's disk (235 GB). Switching between workflows that use different DiTs reloads the model
-(the first render after a switch is slower). The workflows other than t2v have only been tested offline
-(`pytest`): the first Colab run of each is also its smoke test, so check the result and record timings in
-its `workflow.yaml` `expect`.
+(the first render after a switch is slower). i2v and flf2v have only been tested offline (`pytest`): their
+first Colab run is also their smoke test, so check the result and record timings in `workflow.yaml` `expect`.
 
 Setup on a fresh L4 measured 2026-12-04: ComfyUI install + 39 GiB of models ≈ 2.5 min; a re-run that only
 verifies cached files ≈ 25 s.

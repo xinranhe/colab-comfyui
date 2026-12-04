@@ -160,6 +160,12 @@ Agents run them as `!python -m ccw …` cells. A human uses `notebooks/ccw_boots
 
 ## 6. Moving files between local and runtime
 
+Update 2026-12-04: Google's Colab CLI (`colab upload` / `colab download`, AGENTS.md 0A) moves files
+directly between the agent's machine and the runtime with no browser and no extra credentials, and it also
+replaces the colab-mcp tab for allocating the runtime and running commands. It is now the default path.
+Drive through rclone (below) remains the plan for outputs that must outlive a runtime when the agent's
+machine is not where the user wants them, and is not built yet.
+
 Cell output can't carry media. Pluggable backends behind `ccw push/pull` (runtime) and `ccw-local push/pull` (local):
 
 | Backend | Runtime side | Local side | Pros | Cons |

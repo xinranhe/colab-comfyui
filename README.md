@@ -10,6 +10,9 @@ Antigravity, …) through [colab-mcp](https://github.com/googlecolab/colab-mcp).
   MiniMax H3-Image: `minimax-h3-image/t2i`, `edit`. `ccw concat` joins shots into a storyboard.
 - `assets/inputs/`: small synthetic sample inputs used by the examples (`tools/make_sample_inputs.py`).
 - `models/registry.yaml`: shared model catalog with CUDA-dependent variants.
+- Reaches the runtime through Google's [Colab CLI](https://github.com/googlecolab/google-colab-cli)
+  (no browser after a one-time sign-in) or, as a fallback, [colab-mcp](https://github.com/googlecolab/colab-mcp).
+- `tools/ccw_pull.py`: download new results from the runtime into `./outputs/<job>/` (Colab CLI).
 - [AGENTS.md](AGENTS.md): how agents use it. [docs/DESIGN.md](docs/DESIGN.md): design.
 
 Quick start in a Colab notebook on an **L4** runtime:
