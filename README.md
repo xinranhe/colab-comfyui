@@ -13,6 +13,8 @@ or clicks after a one-time sign-in.
 - `models/registry.yaml`: shared model catalog with CUDA-dependent variants.
 - `tools/ccw_remote.py`: run a `ccw` command on the runtime from your shell; `tools/ccw_pull.py`: download
   new results into `./outputs/<job>/`.
+- `src/ccw_web/`: a local web UI (`ccw-web`): runtime start/stop/reuse, workflow forms with file uploads,
+  live progress, results in the browser.
 - [AGENTS.md](AGENTS.md): how agents use it. [docs/DESIGN.md](docs/DESIGN.md): design.
 
 Quick start from a clone of this repo (the L4 bills ~2.7 compute units/hour until you stop it):
@@ -27,6 +29,8 @@ python3 tools/ccw_remote.py wait --timeout 270          # repeat until done
 python3 tools/ccw_pull.py                               # video lands in ./outputs/<job>/
 colab stop -s ccw
 ```
+
+Or use the web UI: `uv pip install -e '.[web]'`, then `ccw-web --open`.
 
 Credits: the H3 graph and setup knowledge come from
 [kuhung/minimax-h3-colab-workflow](https://github.com/kuhung/minimax-h3-colab-workflow) (MIT); see

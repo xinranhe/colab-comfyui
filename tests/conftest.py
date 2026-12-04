@@ -152,3 +152,98 @@ def fake_comfy(env, monkeypatch):
     monkeypatch.setenv("CCW_COMFY_URL", fake.url)
     yield fake
     fake.close()
+
+
+# ------------------------------------------------------------------ fake `colab` CLI (Google's Colab CLI)
+
+FAKE_COLAB = r'''#!{py}
+"""Stand-in for Google's `colab` CLI. `exec` runs the kernel code locally, with /content mapped to a temp
+folder, so `python -m ccw …` runs the real ccw (against the test's CCW_HOME / fake ComfyUI)."""
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+state = Path(os.environ["FAKE_COLAB_STATE"])
+content = str(state / "content")
+with (state / "calls.log").open("a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+sess_file = state / "sessions.json"
+sess = json.loads(sess_file.read_text()) if sess_file.exists() else []
+a = sys.argv[1:]
+cmd = a[0]
+def opt(flag, default=None):
+    return a[a.index(flag) + 1] if flag in a else default
+def local(p):
+    return p.replace("/content", content, 1) if p.startswith("/content") else p
+if cmd == "sessions":
+    if not sess:
+        print("[colab] No active sessions found on server.")
+    for s in sess:
+        print(f"[{{s['name']}}] {{s.get('id') or 'id-' + s['name']}} | Hardware: {{s['gpu']}} | Shape: Standard | Variant: GPU")
+elif cmd == "usage":
+    print(f"Current balance: 780.50 compute units\nUsage rate: {{2.73 if sess else 0.0}}/hr\n"
+          f"Active assignments: {{len(sess)}}")
+elif cmd == "new":
+    if (state / "refuse_new").exists():
+        print("[colab] Allocation refused (precondition failed).", file=sys.stderr); sys.exit(1)
+    slow = (state / "slow_new").read_text() if (state / "slow_new").exists() else ""
+    entry = {{"name": opt("-s"), "gpu": opt("--gpu", "CPU"), "id": "id-new-" + str(len(sess))}}
+    if slow == "orphan":  # Colab granted it, but the CLI hasn't recorded the name yet
+        sess.append({{**entry, "name": "?"}}); sess_file.write_text(json.dumps(sess))
+    if slow == "named":   # granted and recorded, the CLI is still finishing up
+        sess.append(entry); sess_file.write_text(json.dumps(sess))
+    if slow:
+        time.sleep(30)    # e.g. retrying "Service Unavailable"; the test kills us here
+    sess.append(entry); sess_file.write_text(json.dumps(sess))
+    print("[colab] Session READY.")
+elif cmd == "stop":
+    sess = [s for s in sess if s["name"] != opt("-s")]; sess_file.write_text(json.dumps(sess))
+    print("[colab] Session terminated.")
+elif cmd == "restart-kernel":
+    print("[colab] Kernel restarted.")
+elif cmd == "exec":
+    code = sys.stdin.read()
+    hang = state / "hang"
+    if hang.exists() and int(hang.read_text() or 0) > 0:
+        hang.write_text(str(int(hang.read_text()) - 1)); time.sleep(30)
+    if (state / "auth_fail").exists():
+        print("[colab] Unauthorized (HTTP 401): https://x.dev/?colab-runtime-proxy-token=SECRET", file=sys.stderr)
+        sys.exit(1)
+    Path(content).mkdir(parents=True, exist_ok=True)
+    sys.exit(subprocess.run([sys.executable, "-c", code.replace("/content", content)]).returncode)
+elif cmd == "upload":
+    src, dst = Path(a[-2]), Path(local(a[-1]))
+    if not dst.parent.exists():
+        print("[colab] Upload failed: 500 Server Error", file=sys.stderr); sys.exit(1)
+    shutil.copy(src, dst)
+    if dst.suffix == ".json":  # batch files name runtime paths: map /content like exec does
+        dst.write_text(dst.read_text().replace("/content", content))
+    print(f"[colab] Uploaded '{{src}}' to '{{a[-1]}}'")
+elif cmd == "download":
+    shutil.copy(local(a[-2]), a[-1]); print(f"[colab] Downloaded '{{a[-2]}}' to '{{a[-1]}}'")
+'''
+
+
+@pytest.fixture
+def fake_colab(tmp_path, monkeypatch):
+    """`colab` on PATH backed by local files. Returns its state dir (sessions.json, calls.log, content/)."""
+    import os
+    import stat
+    import sys
+    bindir, state = tmp_path / "fakebin", tmp_path / "colab_state"
+    bindir.mkdir(); state.mkdir()
+    for name, text in (("colab", FAKE_COLAB.format(py=sys.executable)),
+                       ("python", f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")):
+        exe = bindir / name
+        exe.write_text(text)
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_COLAB_STATE", str(state))
+    monkeypatch.setenv("PYTHONPATH", str(REPO / "src"))
+    monkeypatch.delenv("CCW_SESSION", raising=False)
+    monkeypatch.setenv("CCW_LOCK_DIR", str(state / "locks"))
+    (state / "sessions.json").write_text(json.dumps([{"name": "ccw", "gpu": "L4"}]))
+    return state
+
+
+def colab_calls(state) -> list[str]:
+    p = state / "calls.log"
+    return p.read_text().splitlines() if p.exists() else []

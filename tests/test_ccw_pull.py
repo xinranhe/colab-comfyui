@@ -1,105 +1,55 @@
-"""tools/ccw_pull.py against a fake `colab` executable (no network, no Colab account)."""
+"""tools/ccw_pull.py: real ccw job records, served through the fake `colab`."""
 
-import importlib.util
 import json
-import os
-import stat
-import sys
-from pathlib import Path
 
-import pytest
+from conftest import colab_calls
+from test_ccw_remote import load_tool
 
-REPO = Path(__file__).resolve().parents[1]
-
-FAKE = r'''#!{py}
-import json, os, shutil, sys
-from pathlib import Path
-state = Path(os.environ["FAKE_COLAB_STATE"])
-log = state / "calls.log"
-with log.open("a") as f:
-    f.write(" ".join(sys.argv[1:]) + "\n")
-cmd = sys.argv[1]
-if cmd == "sessions":
-    print("[ccw-l4] gpu-l4-x | Hardware: L4 | Shape: Standard | Variant: GPU")
-elif cmd == "exec":
-    sys.stdin.read()
-    hang = state / "hang_once"
-    if hang.exists():
-        hang.unlink()
-        import time; time.sleep(30)
-    print("pip noise")
-    print(json.dumps({{"ok": True, "outputs": json.loads((state / "outputs.json").read_text())}}))
-elif cmd == "restart-kernel":
-    pass
-elif cmd == "download":
-    remote, local = sys.argv[-2], sys.argv[-1]
-    shutil.copy(state / "remote" / Path(remote).name, local)
-    print(f"[colab] Downloaded '{{remote}}' to '{{local}}'")
-'''
+from ccw import colab_cli, jobs
 
 
-@pytest.fixture
-def pull(tmp_path, monkeypatch):
-    bindir, state = tmp_path / "bin", tmp_path / "state"
-    bindir.mkdir(); (state / "remote").mkdir(parents=True)
-    exe = bindir / "colab"
-    exe.write_text(FAKE.format(py=sys.executable))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_COLAB_STATE", str(state))
-    (state / "remote" / "video_00001_.mp4").write_bytes(b"v" * 10)
-    (state / "remote" / "image_00001_.png").write_bytes(b"i" * 20)
-    (state / "outputs.json").write_text(json.dumps([
-        {"job": "r-1", "path": "/content/ComfyUI/output/ccw/r-1/video_00001_.mp4", "bytes": 10},
-        {"job": "r-2", "path": "/content/ComfyUI/output/ccw/r-2/image_00001_.png", "bytes": 20}]))
-    spec = importlib.util.spec_from_file_location("ccw_pull", REPO / "tools" / "ccw_pull.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod, state, tmp_path / "out"
+def _job(env, jid, name, data):
+    p = env["comfy_root"] / "output" / "ccw" / jid / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    jobs.save({"job": jid, "kind": "render", "workflow": "minimax-h3/t2v", "status": "success",
+               "created": 1.0, "outputs": [{"path": str(p), "type": "output", "bytes": len(data)}]})
 
 
 def last_json(capsys):
     return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
 
 
-def test_pulls_new_then_skips(pull, capsys):
-    mod, state, dest = pull
+def test_pulls_new_then_skips(env, fake_colab, capsys, tmp_path):
+    _job(env, "r-1", "video_00001_.mp4", b"v" * 10)
+    _job(env, "r-2", "image_00001_.png", b"i" * 20)
+    mod, dest = load_tool("ccw_pull"), tmp_path / "out"
     assert mod.main(["--dest", str(dest)]) == 0
     r = last_json(capsys)
-    assert r["session"] == "ccw-l4" and len(r["downloaded"]) == 2 and r["skipped"] == 0
+    assert r["session"] == "ccw" and len(r["downloaded"]) == 2 and r["skipped"] == 0
     assert (dest / "r-1" / "video_00001_.mp4").read_bytes() == b"v" * 10
     assert mod.main(["--dest", str(dest)]) == 0
     r = last_json(capsys)
     assert r["downloaded"] == [] and r["skipped"] == 2
 
 
-def test_job_filter(pull, capsys):
-    mod, state, dest = pull
-    mod.main(["--dest", str(dest), "-s", "ccw", "r-2"])
-    r = last_json(capsys)
-    assert [Path(p).parent.name for p in r["downloaded"]] == ["r-2"]
-    assert "exec -s ccw" in (state / "calls.log").read_text()
+def test_job_filter(env, fake_colab, capsys, tmp_path):
+    _job(env, "r-1", "video_00001_.mp4", b"v")
+    _job(env, "r-2", "image_00001_.png", b"i")
+    load_tool("ccw_pull").main(["--dest", str(tmp_path / "o"), "-s", "ccw", "r-2"])
+    assert [p.split("/")[-2] for p in last_json(capsys)["downloaded"]] == ["r-2"]
 
 
-def test_hung_exec_restarts_kernel_once(pull, capsys, monkeypatch):
-    mod, state, dest = pull
-    monkeypatch.setattr(mod, "LIST_TIMEOUT_S", 2)
-    (state / "hang_once").write_text("")
-    assert mod.main(["--dest", str(dest)]) == 0
-    calls = (state / "calls.log").read_text()
-    assert calls.count("restart-kernel") == 1 and len(last_json(capsys)["downloaded"]) == 2
+def test_hung_listing_restarts_kernel_once(env, fake_colab, capsys, tmp_path, monkeypatch):
+    _job(env, "r-1", "video_00001_.mp4", b"v")
+    mod = load_tool("ccw_pull")
+    monkeypatch.setattr(mod, "LIST_DEADLINE_S", 2)
+    (fake_colab / "hang").write_text("1")
+    assert mod.main(["--dest", str(tmp_path / "o")]) == 0
+    assert sum(c.startswith("restart-kernel") for c in colab_calls(fake_colab)) == 1
 
 
-def test_pick_session_ignores_cli_messages(pull, monkeypatch):
-    import subprocess
-    mod, _, _ = pull
-    outs = {"none": "[colab] No active sessions found on server.\n",
-            "one": "[colab] note\n[ccw-l4] gpu-l4-x | Hardware: L4 | Shape: Standard\n",
-            "two": "[a] x | Hardware: L4\n[b] y | Hardware: CPU\n"}
-    for key, text in outs.items():
-        monkeypatch.setattr(mod, "colab", lambda *a, _t=text, **k: subprocess.CompletedProcess(a, 0, _t, ""))
-        if key == "one":
-            assert mod.pick_session(None) == "ccw-l4"
-        else:
-            with pytest.raises(SystemExit, match="no active" if key == "none" else "several"):
-                mod.pick_session(None)
+def test_no_session(env, fake_colab, capsys):
+    colab_cli.stop("ccw")
+    assert load_tool("ccw_pull").main([]) == 1
+    assert "colab new" in last_json(capsys)["error"]

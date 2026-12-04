@@ -8,7 +8,7 @@ import pytest
 
 from ccw import jobs, models
 from ccw.cli import main
-from ccw.workflow import FILE_TYPES, list_ids, load, prune, validate
+from ccw.workflow import FILE_TYPES, WorkflowError, list_ids, load, prune, validate
 
 from conftest import REPO, object_info_for
 
@@ -39,10 +39,13 @@ def test_examples_render_and_validate(env, wid, facts):
     wf = load(wid)
     reg = models.load_registry()
     for ex in _examples(wid):
+        def as_list(v):
+            return v if isinstance(v, list) else [v]
         for name, spec in wf.params.items():  # sample inputs exist and are the right kind
             if spec.get("type") in FILE_TYPES and name in ex:
-                p = jobs.resolve_input(ex[name], spec["type"])
-                assert p.is_relative_to(REPO / "assets" / "inputs"), p
+                for item in as_list(ex[name]):
+                    p = jobs.resolve_input(item, spec["type"])
+                    assert p.is_relative_to(REPO / "assets" / "inputs"), p
         uploaded = []
         g = wf.render(wf.coerce_params(ex), facts, "ccw/r-x",
                       upload=lambda v, kind: uploaded.append(v) or f"up_{Path(v).name}", registry=reg)
@@ -53,10 +56,19 @@ def test_examples_render_and_validate(env, wid, facts):
                     assert v[0] in g, (wid, nid, k, v)
         validate(g, info)
         files = [n for n, s in wf.params.items() if s.get("type") in FILE_TYPES and n in ex]
-        assert sorted(uploaded) == sorted(ex[n] for n in files)
+        assert sorted(uploaded) == sorted(item for n in files for item in as_list(ex[n]))
         for n in files:
             spec = wf.params[n]
-            assert g[str(spec["node"])]["inputs"][spec["input"]] == f"up_{Path(ex[n]).name}"
+            if spec.get("list"):  # each item: its own loader holding that file, wired to the i-th slot
+                for i, item in enumerate(ex[n]):
+                    c = spec["connect"][0]
+                    src = g[str(c["to"])]["inputs"][c["input"].format(i=spec["list"]["start"] + i)][0]
+                    loader = src if "from" not in c else next(
+                        k for k, v in g.items() if v["class_type"] == wf.graph[str(spec["node"])]["class_type"]
+                        and v["inputs"].get(spec["input"]) == f"up_{Path(item).name}")
+                    assert g[loader]["inputs"][spec["input"]] == f"up_{Path(item).name}"
+            else:
+                assert g[str(spec["node"])]["inputs"][spec["input"]] == f"up_{Path(ex[n]).name}"
         out_node = next(iter(wf.manifest["outputs"].values()))["node"]
         assert g[str(out_node)]["inputs"]["filename_prefix"].startswith("ccw/r-x/")
         for m in wf.manifest["models"].values():
@@ -64,27 +76,45 @@ def test_examples_render_and_validate(env, wid, facts):
                 models.resolve(m["id"], facts, reg)["name"]
 
 
-def test_ref2va_optional_refs_are_pruned(env):
+def test_ref2va_lists(env):
     wf = load("minimax-h3/ref2va")
     up = lambda v, kind: Path(v).name  # noqa: E731
-    full = wf.render(wf.coerce_params(_examples("minimax-h3/ref2va")[0]), L4_CU13, "p", upload=up)
-    assert {"20", "21", "22", "23"} <= set(full)
-    assert {k for k in full["6"]["inputs"] if "." in k} == {
-        "ref_images.ref_image_0", "ref_videos.ref_video_0", "ref_video_audios.ref_video_audio_0",
-        "ref_audios.ref_audio_0"}
-    only = wf.render(wf.coerce_params({"prompt": "x", "ref_image": "assets/inputs/subject.png"}),
-                     L4_CU13, "p", upload=up)
-    assert "20" in only and not {"21", "22", "23"} & set(only)
-    assert {k for k in only["6"]["inputs"] if "." in k} == {"ref_images.ref_image_0"}
-    assert "6" in only and "9" in only  # the sampler chain survives
+    dyn = lambda g: sorted(k for k in g["6"]["inputs"] if "." in k)  # noqa: E731
+    g = wf.render(wf.coerce_params({
+        "prompt": "x", "ref_images": ["assets/inputs/subject.png", "assets/inputs/watch.png", "assets/inputs/pavilion.png"],
+        "ref_videos": ["assets/inputs/motion_24fps.mp4", "assets/inputs/motion_24fps.mp4"],
+        "ref_audios": "assets/inputs/pulse.flac"}), L4_CU13, "p", upload=up)
+    assert dyn(g) == ["ref_audios.ref_audio_0", "ref_images.ref_image_0", "ref_images.ref_image_1",
+                      "ref_images.ref_image_2", "ref_video_audios.ref_video_audio_0",
+                      "ref_video_audios.ref_video_audio_1", "ref_videos.ref_video_0", "ref_videos.ref_video_1"]
+    assert not {"20", "21", "22", "23"} & set(g)  # templates replaced by per-item copies
+    imgs = [g[g["6"]["inputs"][f"ref_images.ref_image_{i}"][0]]["inputs"]["image"] for i in range(3)]
+    assert imgs == ["subject.png", "watch.png", "pavilion.png"]
+    for i in range(2):  # each video: its own LoadVideo → GetVideoComponents pair, frames and sound from it
+        frames, sound = g["6"]["inputs"][f"ref_videos.ref_video_{i}"], g["6"]["inputs"][f"ref_video_audios.ref_video_audio_{i}"]
+        assert frames[0] == sound[0] and (frames[1], sound[1]) == (0, 1)
+        comp = g[frames[0]]
+        assert comp["class_type"] == "GetVideoComponents" and g[comp["inputs"]["video"][0]]["class_type"] == "LoadVideo"
+    validate(g, object_info_for(g))
+    only = wf.render(wf.coerce_params({"prompt": "x", "ref_images": "assets/inputs/subject.png"}), L4_CU13, "p", upload=up)
+    assert dyn(only) == ["ref_images.ref_image_0"] and "9" in only  # the sampler chain survives
+    none = wf.render(wf.coerce_params({"prompt": "x"}), L4_CU13, "p", upload=up)
+    assert dyn(none) == [] and not {"20", "21", "22", "23"} & set(none)
+    with pytest.raises(WorkflowError, match="takes 0..9 items"):
+        wf.coerce_params({"prompt": "x", "ref_images": ["a.png"] * 10})
 
 
-def test_edit_second_image_optional(env):
+def test_edit_references(env):
     wf = load("minimax-h3-image/edit")
-    g = wf.render(wf.coerce_params(_examples("minimax-h3-image/edit")[0]), L4_CU13, "p",
-                  upload=lambda v, k: Path(v).name)
-    assert "11" not in g and "images.image_2" not in g["4"]["inputs"]
+    up = lambda v, k: Path(v).name  # noqa: E731
+    g = wf.render(wf.coerce_params(_examples("minimax-h3-image/edit")[0]), L4_CU13, "p", upload=up)
+    assert "11" not in g and sorted(k for k in g["4"]["inputs"] if "." in k) == ["images.image_1"]
     assert g["4"]["inputs"]["images.image_1"] == ["10", 0] and g["10"]["inputs"]["image"] == "pavilion.png"
+    g = wf.render(wf.coerce_params({"prompt": "x", "image": "assets/inputs/pavilion.png",
+                                    "references": "assets/inputs/watch.png, assets/inputs/subject.png"}),
+                  L4_CU13, "p", upload=up)
+    refs = [g[g["4"]["inputs"][f"images.image_{i}"][0]]["inputs"]["image"] for i in (1, 2, 3)]
+    assert refs == ["pavilion.png", "watch.png", "subject.png"]
 
 
 def test_prune_cascades_through_plain_inputs():

@@ -4,5 +4,14 @@
     "image": "assets/inputs/pavilion.png",
     "seed": 43,
     "prompt": "Transform the architectural scene in <Picture 1> into peak autumn at golden sunrise: surround the glass tea pavilion with vibrant crimson maple foliage, warm golden sunbeams piercing through the canyon mist, preserving the exact pavilion geometry and water reflection."
+  },
+  {
+    "name": "watch_on_table",
+    "image": "assets/inputs/pavilion.png",
+    "references": [
+      "assets/inputs/watch.png"
+    ],
+    "seed": 44,
+    "prompt": "Place the luxury watch from <Picture 2> on the wooden deck of the pavilion in <Picture 1>, catching the warm lantern light; keep the pavilion, pond and lighting of <Picture 1> unchanged."
   }
 ]

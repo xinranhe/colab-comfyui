@@ -6,64 +6,48 @@
     python3 tools/ccw_pull.py --dest ~/Videos/h3    # somewhere else (default: ./outputs)
 
 Files land in <dest>/<job>/<file name>. A file already there with the same size is skipped, so re-running
-fetches only what is new. Stdlib only; needs `colab` (google-colab-cli) signed in. The last line printed is
-a JSON summary, like every ccw command.
-
-If `colab exec` hangs (seen after a long silence or idle time), the kernel is restarted once and the
-listing retried; the VM, its files and the ComfyUI server are not touched.
+fetches only what is new. Stdlib only (the logic is in src/ccw/colab_cli.py); needs `colab`
+(google-colab-cli) signed in. The last line printed is a JSON summary, like every ccw command.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
-import subprocess
 import sys
 from pathlib import Path
 
-LIST_TIMEOUT_S = 90
-DOWNLOAD_TIMEOUT_S = 600
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from ccw import colab_cli  # noqa: E402
+
+LIST_DEADLINE_S = 90
 
 
-def colab(*args: str, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
-    return subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
-
-
-def pick_session(given: str | None) -> str:
-    if given:
-        return given
-    out = colab("sessions").stdout
-    # session rows look like "[name] id | Hardware: …"; "[colab] …" lines are the CLI's own messages
-    names = [n for n in re.findall(r"^\[([^\]?]+)\] \S+ \|", out, flags=re.M) if n != "colab"]
-    if len(names) == 1:
-        return names[0]
-    if not names:
-        raise SystemExit(json.dumps({"ok": False, "error": "no active Colab session; create one with "
-                                     "`colab new -s ccw --gpu L4`"}))
-    raise SystemExit(json.dumps({"ok": False, "error": f"several sessions {names}: pass -s NAME"}))
-
-
-def list_outputs(session: str) -> list[dict]:
-    """`ccw outputs` on the runtime. One kernel restart + retry if the exec hangs."""
-    for attempt in (1, 2):
-        try:
-            r = colab("exec", "-s", session, "--timeout", "60",
-                      stdin="!python -m ccw outputs --last 100000\n", timeout=LIST_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            if attempt == 2:
-                raise SystemExit(json.dumps({"ok": False, "error": "colab exec hung twice; check the session"}))
-            colab("restart-kernel", "-s", session, timeout=120)
+def pull(session: str, jobs: list[str], dest: Path, on_line=print) -> dict:
+    r = colab_cli.ccw(session, "outputs", "--last", "100000", deadline_s=LIST_DEADLINE_S)
+    data = r.json
+    if r.error or not data or not data.get("ok"):
+        return {"ok": False, "error": r.error or (data or {}).get("error") or "no JSON from ccw outputs"}
+    got, skipped, failed = [], [], []
+    for o in data["outputs"]:
+        if jobs and o["job"] not in jobs:
             continue
-        lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
-        if not lines:
-            raise SystemExit(json.dumps({"ok": False, "error": "no JSON from ccw outputs",
-                                         "stderr": r.stderr[-500:]}))
-        data = json.loads(lines[-1])
-        if not data.get("ok"):
-            raise SystemExit(json.dumps(data))
-        return data["outputs"]
-    return []
+        local = dest / o["job"] / Path(o["path"]).name
+        if local.exists() and o.get("bytes") is not None and local.stat().st_size == o["bytes"]:
+            skipped.append(str(local))
+            continue
+        local.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            colab_cli.download(session, o["path"], str(local))
+            ok = local.exists()
+        except (colab_cli.ColabError, OSError):
+            ok = False
+        except Exception:  # noqa: BLE001  (subprocess timeout and the like)
+            ok = False
+        (got if ok else failed).append(str(local) if ok else o["path"])
+        on_line(f"[ccw-pull] {'ok  ' if ok else 'FAIL'} {o['job']} {local.name}")
+    return {"ok": not failed, "session": session, "downloaded": got, "skipped": len(skipped),
+            "failed": failed, "dest": str(dest)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,26 +56,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-s", "--session", help="colab session name (default: the only active one)")
     ap.add_argument("--dest", type=Path, default=Path("outputs"), help="local folder (default ./outputs)")
     a = ap.parse_args(argv)
-
-    session = pick_session(a.session)
-    rows = [o for o in list_outputs(session) if not a.jobs or o["job"] in a.jobs]
-    got, skipped, failed = [], [], []
-    for o in rows:
-        local = a.dest / o["job"] / Path(o["path"]).name
-        if local.exists() and o.get("bytes") is not None and local.stat().st_size == o["bytes"]:
-            skipped.append(str(local))
-            continue
-        local.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            r = colab("download", "-s", session, o["path"], str(local), timeout=DOWNLOAD_TIMEOUT_S)
-            ok = r.returncode == 0 and local.exists()
-        except subprocess.TimeoutExpired:
-            ok = False
-        (got if ok else failed).append(str(local) if ok else o["path"])
-        print(f"[ccw-pull] {'ok  ' if ok else 'FAIL'} {o['job']} {local.name}", flush=True)
-    print(json.dumps({"ok": not failed, "session": session, "downloaded": got, "skipped": len(skipped),
-                      "failed": failed, "dest": str(a.dest)}))
-    return 0 if not failed else 1
+    try:
+        session = colab_cli.pick_session(a.session)
+    except colab_cli.ColabError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        return 1
+    out = pull(session, a.jobs, a.dest, on_line=lambda s: print(s, flush=True))
+    print(json.dumps(out))
+    return 0 if out["ok"] else 1
 
 
 if __name__ == "__main__":

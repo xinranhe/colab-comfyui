@@ -1,10 +1,10 @@
 id: minimax-h3/ref2va
 title: MiniMax H3 reference to video + audio (subject image, motion video, sound)
 description: >
-  Uses references instead of a first frame: a subject image (<Picture 1>), a motion/camera video
-  (<Video 1>, whose own soundtrack is <Audio 1>) and an extra audio clip (<Audio 2>, or <Audio 1> if
-  there is no video). Name them in the prompt with those tags. Each reference is optional; leave one
-  out and its nodes are removed from the graph. Uses its own ref2va DiT and a 4-step Turbo LoRA.
+  Uses references instead of a first frame: up to 9 images (<Picture 1>…), up to 3 motion/camera videos
+  (<Video 1>…; their soundtracks are <Audio 1>…) and up to 3 audio clips (numbered after the videos'
+  soundtracks). Name them in the prompt with those tags. Every list may be empty. Uses its own ref2va DiT
+  and a 4-step Turbo LoRA.
 source: kuhung/minimax-h3-colab-workflow@9c77d82 workflows/h3_ref2va_production.json
 
 requires:
@@ -24,12 +24,31 @@ models:
 params:
   prompt:    {node: "6",  input: prompt, type: str, required: true,
               help: "Refer to inputs as <Picture 1>, <Video 1>, <Audio 1>, <Audio 2>"}
-  ref_image: {node: "20", input: image, type: image, optional: true,
-              help: "Subject / identity reference (<Picture 1>)"}
-  ref_video: {node: "21", input: file, type: video, optional: true,
-              help: "Motion / camera reference (<Video 1>); its soundtrack becomes <Audio 1>"}
-  ref_audio: {node: "22", input: audio, type: audio, optional: true,
-              help: "Sound reference (<Audio 2> when a video is given, else <Audio 1>)"}
+  # Each list item gets its own loader node(s), wired to the node's next dynamic input.
+  ref_images:
+    type: image
+    list: {max: 9, start: 0}
+    node: "20"
+    input: image
+    connect: [{to: "6", input: "ref_images.ref_image_{i}"}]
+    help: "Subject / identity / style references: <Picture 1>, <Picture 2>, … in order (up to 9)"
+  ref_videos:
+    type: video
+    list: {max: 3, start: 0}
+    node: "21"
+    input: file
+    chain: ["21", "23"]          # LoadVideo → GetVideoComponents (frames + soundtrack)
+    connect:
+      - {from: "23", output: 0, to: "6", input: "ref_videos.ref_video_{i}"}
+      - {from: "23", output: 1, to: "6", input: "ref_video_audios.ref_video_audio_{i}"}
+    help: "Motion / camera references: <Video 1>, … (up to 3); their soundtracks come first as <Audio 1>, …"
+  ref_audios:
+    type: audio
+    list: {max: 3, start: 0}
+    node: "22"
+    input: audio
+    connect: [{to: "6", input: "ref_audios.ref_audio_{i}"}]
+    help: "Sound references (up to 3), numbered <Audio N> after the videos' soundtracks"
   width:   {node: "6",  input: width,  type: int, default: 960, multiple_of: 32}
   height:  {node: "6",  input: height, type: int, default: 544, multiple_of: 32}
   length:  {node: "6",  input: length, type: int, default: 124, transform: align_17k_plus_5,

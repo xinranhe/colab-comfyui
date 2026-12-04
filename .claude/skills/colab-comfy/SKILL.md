@@ -16,3 +16,4 @@ sign-in, runtime, setup, render, results, adding workflows). Short version, all 
    `assets/inputs/…`, or `job:<id>` to chain); `wait` in ≤270 s slices; check the probe JSON.
 5. `python3 tools/ccw_pull.py` downloads new outputs to `./outputs/<job>/`.
 6. Never print media bytes, sign-in codes or tokens; never `colab stop` unless the user asks.
+7. The human may also use the local web UI (`ccw-web`, AGENTS.md "Web UI"); it shares the session and queues with you.

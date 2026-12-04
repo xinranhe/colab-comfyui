@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ccw · ComfyUI on Colab</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">ccw <span>ComfyUI on Colab</span></div>
+  <div class="runtime" id="runtime">
+    <span class="dot" id="rt-dot"></span>
+    <span id="rt-label">checking…</span>
+  </div>
+  <div class="usage" id="usage"></div>
+  <div class="actions">
+    <select id="gpu-select" title="GPU for a new runtime">
+      <option>L4</option><option>A100</option>
+    </select>
+    <button id="btn-start" class="primary">Start runtime</button>
+    <button id="btn-bootstrap" title="Pull the latest repo on the runtime and reinstall ccw">Update ccw</button>
+    <button id="btn-kernel" title="Unstick a hung colab exec (files, jobs and ComfyUI stay)">Restart kernel</button>
+    <button id="btn-stop" class="danger">Stop runtime</button>
+  </div>
+</header>
+
+<div class="banner hidden" id="banner"></div>
+
+<main class="layout">
+  <aside class="panel workflows">
+    <h2>Workflows</h2>
+    <ul id="wf-list" class="wf-list"></ul>
+    <div class="session-box">
+      <h3>Sessions on this account</h3>
+      <ul id="sessions" class="sessions"></ul>
+    </div>
+    <div class="ops-box">
+      <h3>Activity</h3>
+      <ul id="ops" class="ops"></ul>
+    </div>
+  </aside>
+
+  <section class="panel form-panel">
+    <div id="wf-empty" class="empty">Pick a workflow on the left.</div>
+    <form id="wf-form" class="hidden" autocomplete="off">
+      <div class="wf-head">
+        <div>
+          <h2 id="wf-title"></h2>
+          <div class="wf-id" id="wf-id"></div>
+        </div>
+        <div class="wf-tools">
+          <select id="wf-example"><option value="">Load an example…</option></select>
+          <span id="wf-ready" class="badge"></span>
+          <button type="button" id="btn-setup">Set up models</button>
+        </div>
+      </div>
+      <p class="wf-desc" id="wf-desc"></p>
+      <div id="wf-fields" class="fields"></div>
+      <details class="advanced" id="wf-adv-box">
+        <summary>Parameters</summary>
+        <div id="wf-adv" class="fields grid"></div>
+      </details>
+      <div class="submit-row">
+        <input type="text" id="wf-note" placeholder="Label for this job (optional)" maxlength="80">
+        <span class="expect" id="wf-expect"></span>
+        <button type="submit" id="btn-run" class="primary">Run</button>
+      </div>
+      <div class="form-msg" id="form-msg"></div>
+    </form>
+  </section>
+
+  <section class="panel jobs-panel">
+    <h2>Jobs</h2>
+    <div id="jobs" class="jobs"></div>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button value="cancel">Cancel</button>
+      <button value="ok" class="primary" id="confirm-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

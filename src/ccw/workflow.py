@@ -52,7 +52,7 @@ class Workflow:
             "id": self.id,
             "title": self.manifest.get("title"),
             "description": (self.manifest.get("description") or "").strip(),
-            "params": {k: {x: v[x] for x in ("type", "default", "required", "optional", "help") if x in v}
+            "params": {k: {x: v[x] for x in ("type", "default", "required", "optional", "help", "list") if x in v}
                        for k, v in self.params.items()},
             "models": self.model_ids,
             "outputs": list((self.manifest.get("outputs") or {}).keys()),
@@ -75,6 +75,9 @@ class Workflow:
                 raise WorkflowError(f"param {name!r} is required for {self.id}")
             else:
                 continue
+            if spec.get("list"):
+                values[name] = self._coerce_list(name, spec, raw)
+                continue
             if raw == "random" and spec.get("type") == "int":
                 raw = random.randint(0, 2**31 - 1)
             try:
@@ -89,6 +92,16 @@ class Workflow:
                 val = TRANSFORMS[spec["transform"]](val)
             values[name] = val
         return values
+
+    def _coerce_list(self, name: str, spec: dict, raw) -> list[str]:
+        """A list param: a list, or a comma-separated string (CLI `--set refs=a.png,b.png`)."""
+        items = raw if isinstance(raw, list) else [x for x in str(raw).split(",")]
+        items = [str(x).strip() for x in items if str(x).strip()]
+        lo = 1 if spec.get("required") else int(spec["list"].get("min", 0))
+        hi = int(spec["list"]["max"])
+        if not lo <= len(items) <= hi:
+            raise WorkflowError(f"param {name!r} takes {lo}..{hi} items, got {len(items)}")
+        return items
 
     def render(self, values: dict, facts: dict, output_prefix: str,
                upload: Callable[[str], str] | None = None, registry: dict | None = None) -> dict:
@@ -105,21 +118,58 @@ class Workflow:
             set_input(str(m["bind"]["node"]), m["bind"]["input"], spec["name"], f"model {key}")
         for name, val in values.items():
             spec = self.params[name]
+            if spec.get("list"):
+                continue  # wired below, after the scalar params
             if spec.get("type") in FILE_TYPES:
                 if upload is None:
                     raise WorkflowError(f"param {name!r} is a file but no uploader was given")
                 val = upload(val, spec["type"])
             for target in spec.get("targets") or [{"node": spec["node"], "input": spec["input"]}]:
                 set_input(str(target["node"]), target["input"], val, f"param {name}")
+        for name, spec in self.params.items():
+            if spec.get("list"):
+                self._wire_list(g, name, spec, values.get(name) or [], upload)
         # Optional file inputs left out: remove their loader node(s) and everything wired only to them
-        dropped = [str(n) for name, spec in self.params.items()
-                   if spec.get("optional") and name not in values for n in spec.get("drop", [spec["node"]])]
+        dropped = [str(n) for name, spec in self.params.items() if spec.get("optional") and
+                   not spec.get("list") and name not in values for n in spec.get("drop", [spec["node"]])]
         if dropped:
             prune(g, dropped)
         for out_name, o in (self.manifest.get("outputs") or {}).items():
             if o.get("prefix_input"):
                 set_input(str(o["node"]), o["prefix_input"], f"{output_prefix}/{out_name}", f"output {out_name}")
         return g
+
+
+    def _wire_list(self, g: dict, name: str, spec: dict, items: list[str], upload) -> None:
+        """One copy of the template chain (loader + helpers, e.g. LoadVideo → GetVideoComponents) per item,
+        wired into the next dynamic slot (`connect[].input` with {i} = list.start + index). The template
+        nodes themselves are removed, so an empty list leaves no loader behind."""
+        node, chain = str(spec["node"]), [str(n) for n in spec.get("chain") or [spec["node"]]]
+        missing = [n for n in chain if n not in g]
+        if missing:
+            raise WorkflowError(f"{self.id}: list param {name!r} uses nodes {missing} not in the graph")
+        templates = {n: copy.deepcopy(g[n]) for n in chain}
+        prune(g, chain)
+        if items and upload is None:
+            raise WorkflowError(f"param {name!r} is a file list but no uploader was given")
+        next_id = max((int(k) for k in g if str(k).isdigit()), default=0) + 1
+        start = int(spec["list"].get("start", 0))
+        for i, item in enumerate(items):
+            ids = {}
+            for n in chain:
+                ids[n], next_id = str(next_id), next_id + 1
+            for n in chain:
+                clone = copy.deepcopy(templates[n])
+                for k, v in (clone.get("inputs") or {}).items():
+                    if isinstance(v, list) and len(v) == 2 and str(v[0]) in ids:
+                        clone["inputs"][k] = [ids[str(v[0])], v[1]]
+                g[ids[n]] = clone
+            g[ids[node]].setdefault("inputs", {})[spec["input"]] = upload(item, spec["type"])
+            for c in spec["connect"]:
+                to = str(c["to"])
+                if to not in g:
+                    raise WorkflowError(f"{self.id}: list param {name!r} connects to missing node {to!r}")
+                g[to]["inputs"][c["input"].format(i=start + i)] = [ids[str(c.get("from", node))], c.get("output", 0)]
 
 
 def prune(g: dict, node_ids: list[str]) -> None:

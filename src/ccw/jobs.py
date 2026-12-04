@@ -284,7 +284,8 @@ def state(job_id: str, client: comfy.Client | None = None, probe: bool = True) -
         if rec["status"] == "running" and not alive:
             rec.update(status="failed", error=rec.get("error") or "setup worker died; see log")
             save(rec)
-        out = {"job": job_id, "kind": "setup", "status": rec["status"],
+        out = {"job": job_id, "kind": "setup", "status": rec["status"], "created": rec["created"],
+               "workflows": rec.get("workflows"),
                "elapsed_s": round((rec.get("finished") or time.time()) - rec["created"], 1),
                "steps": {k: v["state"] for k, v in rec["steps"].items()}}
         if rec.get("error"):
@@ -328,8 +329,11 @@ def state(job_id: str, client: comfy.Client | None = None, probe: bool = True) -
 
 def _render_view(rec: dict) -> dict:
     out = {"job": rec["job"], "kind": "render", "workflow": rec["workflow"], "status": rec["status"],
+           "created": rec["created"],
            "elapsed_s": round((rec.get("finished") or time.time()) - rec["created"], 1)}
-    for k in ("render_s", "error", "outputs"):
+    if rec.get("params"):
+        out["params"] = _short(rec["params"])
+    for k in ("note", "render_s", "error", "outputs"):
         if rec.get(k) is not None:
             out[k] = rec[k]
     return out

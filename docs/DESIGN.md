@@ -161,6 +161,16 @@ Every command: idempotent, prints one JSON line last, never prints media bytes.
 Agents run them as `python3 tools/ccw_remote.py <cmd> …` from their shell. A human can run the same
 commands that way, or in a Colab tab on the same runtime (`colab url -s ccw --open`) as `!python -m ccw …`.
 
+### Local web UI (`src/ccw_web/`, 2026-12-04)
+
+FastAPI backend + a no-build vanilla-JS page, bound to 127.0.0.1. The backend (`manager.py`) uses only
+`ccw.colab_cli`: one background poller refreshes `colab sessions`/`usage`, `ccw doctor` (readiness per
+workflow), `ccw status`, and unfinished jobs with a single `ccw wait <ids> --timeout 0`, then downloads
+finished outputs. Runtime operations (start = reuse-or-`colab new` + bootstrap-if-needed, bootstrap, stop,
+setup) run one at a time with a log. Renders: user files go up with `colab upload` to
+`/content/inputs/<sha>_<name>`, params as a batch JSON file (`ccw run --batch`), so nothing is quoted on a
+command line. A machine-wide lock per session serializes every `colab exec` between the UI and agents.
+
 ## 6. Moving files between local and runtime
 
 **Current (2026-12-04): the Colab CLI.** `colab upload` / `colab download` move files directly between the

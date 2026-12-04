@@ -96,7 +96,10 @@ File inputs (params of type `image` / `video` / `audio`, see `ccw workflows <id>
   frame** (`job:<id>:first` or `job:<id>:<N>` for others), which chains shots.
 
 `ccw` uploads the file into ComfyUI's `input/` under a content-hashed name. Optional file params
-(`ref2va`'s three references, `edit`'s `image2`) can be left out: their nodes are removed from the graph.
+can be left out: their nodes are removed from the graph. **List** file params take several files, each
+wired to the node's next input: `ref2va`'s `ref_images` (up to 9), `ref_videos` (3) and `ref_audios` (3),
+and `edit`'s `references` (15, after `image`). Give a JSON list (`--params-json`, `--batch`, examples) or a
+comma-separated `--set ref_images=a.png,b.png`; an empty list is fine.
 
 Storyboard (several shots joined, as upstream's v5): render each shot, wait, then chain and join.
 
@@ -152,6 +155,25 @@ For the human to watch in a browser: `colab url -s ccw --open` opens a Colab tab
 | `colab restart-kernel -s ccw` | unstick a hung `colab exec` (VM, files, jobs and ComfyUI stay) |
 | `colab stop -s ccw` | release the runtime (only when the user asks) |
 
+### Web UI (for the human)
+
+`ccw-web` is a local web app over the same pieces: start/stop/reuse the runtime, see compute units, set up a
+workflow's models, fill a form built from `workflow.yaml` (text, numbers, file uploads with add/remove rows
+for list inputs, examples, a finished job's output as input), watch progress, and view/download results (into `./outputs/<job>/`). It reuses the
+running session `ccw` and skips bootstrap when ccw already answers. **Stop** also works while a start is
+running (shown as *Cancel start*): it kills `colab new` (which retries a busy GPU pool for ~3 min), then for
+60 s releases any runtime that start still created, including an unnamed `[?]` one. It only touches
+runtimes that weren't on the account before the start, so one open in a Colab browser tab is safe.
+
+```bash
+uv pip install -e '.[web]'          # fastapi, uvicorn, python-multipart
+ccw-web --open                      # http://127.0.0.1:8765 (localhost only); --session NAME, --port N
+```
+
+Agents can keep working while it runs: every `colab exec` for a session (tools, web UI) takes a machine-wide
+lock (`~/.cache/ccw/exec-<session>.lock`), so calls queue instead of colliding. A long `wait` from one side
+delays the other's next call by up to 270 s. Jobs submitted by agents show up in the UI too.
+
 ### Connection behaviour (seen in practice)
 
 - `colab exec` fails after `--timeout` seconds without output (default 30), and a call that stays silent
@@ -169,9 +191,9 @@ For the human to watch in a browser: `colab url -s ccw --open` opens a Colab tab
 | `minimax-h3/t2v` | text → 960×544 24 fps video with 32 kHz stereo audio; describe picture **and** sound | 235–290 s first clip (incl. model load; sampling ~17.6 s/step), ~163 s after (measured 162.9 s) |
 | `minimax-h3/i2v` | `image` (first frame) + text → video + audio | not measured; expect ≈ t2v |
 | `minimax-h3/flf2v` | `first_frame` + `last_frame` + text → transition video + audio | not measured; expect ≈ t2v |
-| `minimax-h3/ref2va` | optional `ref_image` (<Picture 1>), `ref_video` (<Video 1>, its sound <Audio 1>), `ref_audio` → video + audio; own DiT, 4-step LoRA | 394 s first clip incl. model load (~100 s/step with all three references); steady not measured |
+| `minimax-h3/ref2va` | lists, each optional: `ref_images` (≤9, <Picture N>), `ref_videos` (≤3, <Video N>; their sound is <Audio 1…>), `ref_audios` (≤3, numbered after) → video + audio; own DiT, 4-step LoRA | 394 s first clip incl. model load (~100 s/step with all three references); steady not measured |
 | `minimax-h3-image/t2i` | text → image, 2048×2048 default, 6 steps | 102 s incl. switching models from ref2va |
-| `minimax-h3-image/edit` | `image` (<Picture 1>), optional `image2` (<Picture 2>) + instruction → image | 52 s right after t2i (model loaded) |
+| `minimax-h3-image/edit` | `image` (<Picture 1>) + optional `references` list (≤15, <Picture 2…>) + instruction → image | 52 s right after t2i (model loaded) |
 
 Measured on an L4 on 2026-12-04 (setup of ref2va + t2i on a fresh VM, ComfyUI install included: 226 s).
 Every workflow has named examples (`--example <name>` / `all`) wired to the sample inputs. Models are shared
@@ -200,6 +222,11 @@ A workflow is a folder `workflows/<group>/<name>/`:
   `LoadVideo.file`, `LoadAudio.audio`). `optional: true` lets a file be left out: the loader node (or the
   nodes listed in `drop:`) and everything linked only to it are pruned, as are dotted dynamic inputs such
   as `ref_images.ref_image_0` that pointed at it. Otherwise mark it `required: true`.
+  A **list** file param (`list: {max: N, start: S}`) feeds a dynamic (autogrow) input: per item, the nodes
+  in `chain:` (default just `node:`) are copied, the file goes into `node.input`, and each `connect:`
+  entry links `from` (a chain node, default `node`) output `output` to `to`'s input `input` with `{i}`
+  = S + item index. The template nodes are removed, so an empty list leaves nothing behind. See
+  `workflows/minimax-h3/ref2va/workflow.yaml` (`ref_videos` clones LoadVideo → GetVideoComponents).
 - `examples.json` (optional): named param sets; file inputs point at `assets/inputs/…`.
 
 Models go in `models/registry.yaml` once (Hugging Face repo, file, exact size, variants by CUDA/VRAM) and

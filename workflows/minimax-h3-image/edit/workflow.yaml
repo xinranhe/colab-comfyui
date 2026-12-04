@@ -1,7 +1,7 @@
 id: minimax-h3-image/edit
-title: MiniMax H3-Image instruction edit (<Picture 1>, <Picture 2>)
+title: MiniMax H3-Image instruction edit (<Picture 1> plus up to 15 references)
 description: >
-  Edits <Picture 1> as the prompt says (keep / change), optionally using <Picture 2> as a second reference. Set width/height to the source aspect ratio (multiples of 32). Inputs may be files or job:<id> (an image job's output, or a video job's last frame). Upstream measured 226 s for a 2048x2048 edit on L4 with sd.cpp.
+  Edits <Picture 1> as the prompt says (keep / change), optionally guided by more reference pictures (<Picture 2>, <Picture 3>, …). Set width/height to the source aspect ratio (multiples of 32). Inputs may be files or job:<id> (an image job's output, or a video job's last frame). Upstream measured 226 s for a 2048x2048 edit on L4 with sd.cpp.
 source: kuhung/minimax-h3-colab-workflow@9c77d82 scripts/demo_h3_image.py (build_comfyui_workflow)
 
 requires:
@@ -16,11 +16,16 @@ models:
 
 params:
   prompt:  {node: "4", input: prompt, type: str, required: true,
-            help: "Detailed English description; name inputs <Picture 1>, <Picture 2>"}
+            help: "Detailed English description; name inputs <Picture 1>, <Picture 2>, …"}
   image:   {node: "10", input: image, type: image, required: true,
             help: "Image to edit (<Picture 1>): file or job:<id>"}
-  image2:  {node: "11", input: image, type: image, optional: true,
-            help: "Optional second reference (<Picture 2>)"}
+  references:
+    type: image
+    list: {max: 15, start: 2}
+    node: "11"
+    input: image
+    connect: [{to: "4", input: "images.image_{i}"}]
+    help: "More reference pictures: <Picture 2>, <Picture 3>, … in order (up to 15)"
   width:   {node: "4", input: width,  type: int, default: 2048, multiple_of: 32}
   height:  {node: "4", input: height, type: int, default: 2048, multiple_of: 32}
   seed:    {node: "6", input: seed, type: int, default: random}
