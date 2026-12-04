@@ -66,3 +66,15 @@ def test_setup_refuses_t4(env, capsys):
 def test_workflows_describe(env, capsys):
     code, r = run_cli(capsys, "workflows", "minimax-h3/t2v")
     assert r["params"]["prompt"]["required"] is True and "h3.dit" in r["models"]
+
+
+def test_wait_prints_heartbeat_then_json(fake_comfy, capsys, monkeypatch):
+    """Long waits print `[ccw] …` lines (remote runners drop silent connections); last line is JSON."""
+    monkeypatch.setenv("CCW_HEARTBEAT_S", "0.01")
+    fake_comfy.polls_until_done = 8
+    main(["run", "minimax-h3/t2v", "--set", "prompt=x", "--wait", "10"])
+    lines = capsys.readouterr().out.strip().splitlines()
+    beats = [ln for ln in lines if ln.startswith("[ccw] ")]
+    assert beats and "running" in beats[-1] + beats[0] or "queued" in beats[0], lines
+    r = json.loads(lines[-1])
+    assert r["ok"] and r["done"]

@@ -337,16 +337,39 @@ def _render_view(rec: dict) -> dict:
 
 def wait_jobs(job_ids: list[str], timeout: float = 270, poll: float | None = None,
               client: comfy.Client | None = None) -> dict:
-    """Block until every job is terminal or `timeout` passes. Keep timeout under the MCP call limit."""
+    """Block until every job is terminal or `timeout` passes. Keep timeout under the MCP call limit.
+
+    Prints a short `[ccw] …` progress line every CCW_HEARTBEAT_S seconds (default 20; 0 = off). Remote
+    runners drop a connection that has been silent for about a minute (`colab exec` hangs on the next call;
+    its default idle timeout is 30 s), so long waits must not be silent. The last line stays the JSON."""
     poll = poll if poll is not None else float(os.environ.get("CCW_POLL_S", "5"))
+    beat = float(os.environ.get("CCW_HEARTBEAT_S", "20"))
     client = client or comfy.Client()
-    t_end = time.time() + timeout
+    t0 = time.time()
+    t_end, next_beat = t0 + timeout, t0 + beat
     while True:
         views = [state(j, client) for j in job_ids]
         done = all(v["status"] in TERMINAL or v["status"] == "lost" for v in views)
         if done or time.time() >= t_end:
             return {"ok": True, "done": done, "jobs": views}
+        if beat > 0 and time.time() >= next_beat:
+            print(f"[ccw] {time.time() - t0:.0f}s " + "; ".join(_beat(v) for v in views), flush=True)
+            next_beat = time.time() + beat
         time.sleep(poll)
+
+
+def _beat(v: dict) -> str:
+    """One job in a few words: id status [step n/N | phase | setup steps done/total]."""
+    out = f"{v.get('job')} {v.get('status')}"
+    p = v.get("progress") or {}
+    if p.get("step"):
+        out += f" {p['step']}/{p.get('steps')}"
+    if p.get("phase"):
+        out += f" {p['phase']}"
+    steps = v.get("steps")
+    if isinstance(steps, dict) and steps:
+        out += f" {sum(1 for s in steps.values() if (s.get('state') if isinstance(s, dict) else s) == 'done')}/{len(steps)} steps"
+    return out
 
 
 def cancel(job_id: str, client: comfy.Client | None = None) -> dict:
