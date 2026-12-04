@@ -88,3 +88,18 @@ def test_hung_exec_restarts_kernel_once(pull, capsys, monkeypatch):
     assert mod.main(["--dest", str(dest)]) == 0
     calls = (state / "calls.log").read_text()
     assert calls.count("restart-kernel") == 1 and len(last_json(capsys)["downloaded"]) == 2
+
+
+def test_pick_session_ignores_cli_messages(pull, monkeypatch):
+    import subprocess
+    mod, _, _ = pull
+    outs = {"none": "[colab] No active sessions found on server.\n",
+            "one": "[colab] note\n[ccw-l4] gpu-l4-x | Hardware: L4 | Shape: Standard\n",
+            "two": "[a] x | Hardware: L4\n[b] y | Hardware: CPU\n"}
+    for key, text in outs.items():
+        monkeypatch.setattr(mod, "colab", lambda *a, _t=text, **k: subprocess.CompletedProcess(a, 0, _t, ""))
+        if key == "one":
+            assert mod.pick_session(None) == "ccw-l4"
+        else:
+            with pytest.raises(SystemExit, match="no active" if key == "none" else "several"):
+                mod.pick_session(None)

@@ -1,10 +1,13 @@
 # colab-comfyui: design
 
-Goal: any coding agent (Claude Code, Codex, Antigravity, …) can open this repo, connect to a Colab
-GPU runtime through `colab-mcp`, and run reusable ComfyUI workflows (MiniMax H3 video/image first,
-other ComfyUI workflows later) with a few short, predictable notebook cells.
+Goal: any coding agent (Claude Code, Codex, Antigravity, …) can open this repo, get a Colab GPU runtime,
+and run reusable ComfyUI workflows (MiniMax H3 video/image first, other ComfyUI workflows later) with a few
+short, predictable commands.
 
-Status: draft, 2026-12-03. Decisions and remaining checks are listed at the end.
+Status: 2026-12-04. The first version reached the runtime through `colab-mcp` (a Colab tab in a browser,
+driven cell by cell). It needed someone to click through dialogs on every runtime, so on 2026-12-04 it was
+replaced by Google's Colab CLI (`colab`), which allocates the runtime, runs code and moves files from a
+local shell after a one-time sign-in. The colab-mcp setup was removed from the repo; git history has it.
 
 ---
 
@@ -12,35 +15,36 @@ Status: draft, 2026-12-03. Decisions and remaining checks are listed at the end.
 
 | Fact | Consequence for the design |
 |---|---|
-| `colab-mcp` only gives the agent cell tools: add / update / run / get / delete cells. No file upload/download, no shell. | All runtime-side logic must be callable from one-line cells. Everything the agent needs back must be small text. |
-| A single `run_code_cell` blocks until the cell ends; first H3 render took 234 s. | Long work runs as background processes on the runtime; the agent submits, then polls with bounded waits (≤ ~4.5 min per call). |
-| Reconnecting opens a **new** notebook tab with an empty kernel, but on the **same** runtime (disk + ComfyUI server survived). | Keep no state in kernel globals. State lives on disk (`/content/ccw/state/…`) and in the ComfyUI server. Every command is idempotent and re-discoverable. |
-| Cell output goes into the agent's context. A 1.3 MB MP4 as base64 ≈ hundreds of thousands of tokens. | Media bytes never travel through cell output. Use an out-of-band transfer channel (§6). Agents verify results via compact metadata (probe JSON), and optionally a tiny thumbnail. |
+| The agent talks to the runtime through `colab exec` (Python sent to the runtime's Jupyter kernel); its output comes back as text. | All runtime-side logic is a CLI (`python -m ccw …`); `tools/ccw_remote.py` sends one as an argv list. Everything the agent needs back must be small text. |
+| A call blocks until it ends, and `colab exec` drops a connection that stays silent for about a minute (the next call then hangs until `colab restart-kernel`). First H3 render took 234 s. | Long work runs as background processes on the runtime; the agent submits, then polls with bounded waits (≤ 270 s per call). Waits print a progress line every 20 s. |
+| A kernel restart, or a new session attached to the same runtime, keeps the disk and the ComfyUI server. | Keep no state in kernel globals. State lives on disk (`/content/ccw/…`) and in the ComfyUI server. Every command is idempotent and re-discoverable. |
+| Command output goes into the agent's context. A 1.3 MB MP4 as base64 ≈ hundreds of thousands of tokens. | Media bytes never travel through command output. Files move with `colab upload` / `colab download` (§6). Agents verify results via compact metadata (probe JSON), and optionally a tiny thumbnail. |
 | HF download into Colab is fast (39 GiB in ~2 min, no token for `Comfy-Org/MiniMax-H3`). | Don't cache weights on Drive by default (slow FUSE, eats Drive quota). Download per fresh VM; verify size + safetensors header. |
 | CUDA version decides weights (`cu130` → `int8_convrot`, `cu12x` → `fp8_scaled` + fp16 VAE). | Model registry supports variants selected by runtime facts. |
-| colab-mcp opens a blank scratch notebook whose runtime type the human must pick by hand. Notebook metadata (`accelerator`, `gpuType`, `machine_shape`) is honoured when Colab connects. | `tools/colab_mcp_launcher.py` points colab-mcp at `notebooks/runtime_l4.ipynb`. Tested 2026-12-03: L4 attached with no *Change runtime type*; the only click was *Run anyway* on the "not authored by Google" warning that every GitHub-loaded notebook gets. |
+| `colab new -s ccw --gpu L4` asks for the GPU directly (granted in 44 s on 2026-12-04); a refusal is an error, not a silent T4. | No notebook, browser or runtime-type dialog. The agent asks the user before creating a GPU runtime because it bills from then on. |
 | Upstream image script already has a ComfyUI backend (`MiniMaxH3ImageConditioning`, ComfyUI ≥ 0.45). | One stack (ComfyUI) for both video and image; sd.cpp stays optional. |
 
 ## 2. Architecture
 
 ```
  ┌─────────────── local machine ────────────────┐        ┌──────────── Colab runtime (L4) ─────────────┐
- │ coding agent (Claude / Codex / agy)          │  cells │  /content/colab-comfyui  (this repo, pip -e) │
- │   reads AGENTS.md + skill recipes            │ ─────► │  python -m ccw <cmd>  → one JSON line       │
- │   tools: colab-mcp (cells), shell            │ ◄───── │  background jobs, logs, state on disk       │
- │                                              │  JSON  │  ComfyUI server :8188 (headless)            │
- │ local helper: `ccw-local pull/push` (rclone) │        │  models on local NVMe                       │
+ │ coding agent (Claude / Codex / agy)          │ colab  │  /content/colab-comfyui  (this repo, pip -e) │
+ │   reads AGENTS.md + skill recipes            │  exec  │  python -m ccw <cmd>  → one JSON line       │
+ │   shell: `colab` CLI (signed in once)        │ ─────► │  background jobs, logs, state on disk       │
+ │   tools/ccw_remote.py  run a ccw command     │ ◄───── │  ComfyUI server :8188 (headless)            │
+ │   tools/ccw_pull.py    download outputs      │  JSON  │  models on local NVMe                       │
  └───────────────┬──────────────────────────────┘        └──────────────┬──────────────────────────────┘
-                 │        transfer channel for media/inputs (§6)        │
-                 └──────────────► Drive via rclone (HF/tunnel optional) ◄─────────┘
+                 │      colab upload / colab download (media, inputs)    │
+                 └────────────────────────────────────────────────────────┘
 ```
 
 Two halves:
 
 - **Runtime side (`src/ccw/`)**: a small Python package that runs inside Colab. Stdlib + `huggingface_hub`
   + `av`. Every CLI command prints exactly one JSON object as its final line, so agents parse it the same way.
-- **Agent side (`AGENTS.md`, skills, `tools/`)**: instructions with copy-paste cell recipes, plus a
-  local helper for moving files.
+- **Agent side (`AGENTS.md`, skills, `tools/`)**: instructions with copy-paste shell recipes, plus two
+  stdlib-only local scripts over the Colab CLI: `ccw_remote.py` (run a ccw command) and `ccw_pull.py`
+  (download outputs).
 
 ## 3. Repo layout
 
@@ -50,7 +54,6 @@ colab-comfyui/
 ├── CLAUDE.md                     # "@AGENTS.md" (+ Claude-only notes)
 ├── GEMINI.md                     # pointer to AGENTS.md for Gemini CLI / Antigravity
 ├── .claude/skills/colab-comfy/SKILL.md   # Claude Code skill = short trigger + recipes (links into AGENTS.md)
-├── .mcp.json                     # colab-mcp server
 ├── pyproject.toml                # package `ccw`, entry points `ccw`, `ccw-local`
 ├── src/ccw/
 │   ├── cli.py         # `python -m ccw <cmd>`; JSON-line output; --wait N for bounded blocking
@@ -66,8 +69,7 @@ colab-comfyui/
 │   └── minimax-h3-image/  t2i/  edit/
 ├── assets/inputs/                # small synthetic sample inputs for the examples
 ├── models/registry.yaml          # shared model catalog (id → HF repo/file/size/subdir/variants)
-├── notebooks/ccw_bootstrap.ipynb # thin human notebook: same commands as agents, one per cell
-├── tools/                        # local-only helpers (import a UI workflow, offline validate)
+├── tools/                        # local helpers: ccw_remote.py, ccw_pull.py, make_sample_inputs.py
 ├── tests/                        # offline tests: param mapping, frame alignment, registry, UI→API
 └── third_party/NOTICE.md         # attribution: kuhung/minimax-h3-colab-workflow (MIT)
 ```
@@ -156,17 +158,18 @@ Every command: idempotent, prints one JSON line last, never prints media bytes.
 | `ccw ui-tunnel start\|stop` | optional: expose ComfyUI editor to the human | instant |
 | `ccw teardown [--unassign]` | stop ComfyUI; optionally release the runtime | instant |
 
-Agents run them as `!python -m ccw …` cells. A human uses `notebooks/ccw_bootstrap.ipynb`, which calls the same functions.
+Agents run them as `python3 tools/ccw_remote.py <cmd> …` from their shell. A human can run the same
+commands that way, or in a Colab tab on the same runtime (`colab url -s ccw --open`) as `!python -m ccw …`.
 
 ## 6. Moving files between local and runtime
 
-Update 2026-12-04: Google's Colab CLI (`colab upload` / `colab download`, AGENTS.md 0A) moves files
-directly between the agent's machine and the runtime with no browser and no extra credentials, and it also
-replaces the colab-mcp tab for allocating the runtime and running commands. It is now the default path.
-Drive through rclone (below) remains the plan for outputs that must outlive a runtime when the agent's
-machine is not where the user wants them, and is not built yet.
+**Current (2026-12-04): the Colab CLI.** `colab upload` / `colab download` move files directly between the
+agent's machine and the runtime with no browser and no extra credentials. `tools/ccw_pull.py` downloads every
+new output into `./outputs/<job>/`. The options below were the earlier plan, written when the agent only had
+notebook cells; Drive through rclone stays an option for outputs that must outlive a runtime somewhere other
+than the agent's machine, and is not built.
 
-Cell output can't carry media. Pluggable backends behind `ccw push/pull` (runtime) and `ccw-local push/pull` (local):
+Command output can't carry media. Pluggable backends behind `ccw push/pull` (runtime) and `ccw-local push/pull` (local):
 
 | Backend | Runtime side | Local side | Pros | Cons |
 |---|---|---|---|---|
@@ -188,24 +191,17 @@ Cell output can't carry media. Pluggable backends behind `ccw push/pull` (runtim
 - Folder convention on Drive: `colab-comfyui/{inputs,outputs/<workflow>/<date>_<job>,cache}`.
 - HF dataset and tunnel remain optional backends; inline base64 only for thumbnails/configs.
 
-**To verify on the next runtime:** whether `google.colab.userdata.get()` asks for a one-time "grant
-notebook access" click in the scratch notebook that `colab-mcp` opens (a new notebook on every connect).
-If it does, the fallback is: the agent writes the credential file into the runtime from a local file in
-a cell that it deletes right after running, so nothing is printed or left in the notebook. That exposes
-the token to the agent's context, so it stays opt-in.
+If rclone is built: the credential can reach the runtime with `colab upload` of the local `rclone.conf`
+(never through command text, so it stays out of the agent's context).
 
 ## 7. How the code reaches the runtime
 
-`ccw bootstrap` cell (the only cell an agent ever pastes verbatim):
-
-```python
-!git clone -q https://github.com/xinranhe/colab-comfyui /content/colab-comfyui 2>/dev/null || git -C /content/colab-comfyui pull -q
-!pip install -q -e /content/colab-comfyui && python -m ccw doctor
-```
+`python3 tools/ccw_remote.py bootstrap [--branch B]` runs, on the runtime: clone (or pull) this repo into
+`/content/colab-comfyui`, `pip install -e` it, `python -m ccw doctor`.
 
 **Decision: public GitHub repo** (`xinranhe/colab-comfyui`). Plain anonymous clone, no GitHub token on the
 runtime. A ref can be pinned with `git checkout <branch|sha>`. To test uncommitted local changes, the agent
-pushes a branch and checks it out on the runtime, or uses `ccw-local sync` (tar → Drive → runtime).
+pushes a branch and runs `bootstrap --branch <it>`.
 
 Because the repo is public, it must never contain credentials, Drive folder IDs, personal paths, or
 generated outputs. `.gitignore` covers `outputs/`, `*.conf`, `.env*`; rclone config lives only in Colab
@@ -214,13 +210,13 @@ attribution in `third_party/NOTICE.md`.
 
 ## 8. Agent playbook (lives in AGENTS.md)
 
-1. `open_colab_browser_connection`; run `doctor`. If no GPU / T4 → ask the human to switch to L4; stop.
-2. `setup <workflow>`; poll `status` until models + nodes ready.
+1. With the user's go-ahead, `colab new -s ccw --gpu L4`; `bootstrap` (runs `doctor`). No GPU → ask; stop.
+2. `setup <workflow> --wait 270`; `wait` until models + nodes are ready.
 3. `run` → `wait --timeout 270` in a loop; report progress to the user between waits.
 4. Check results through the probe JSON (resolution, frames, duration, audio). Optionally `thumb`.
-5. `push` to the transfer channel when the user wants files locally; `ccw-local pull`.
-6. Never auto-release the runtime unless asked; always remind the user it is billing (~1.9 CU/h on L4).
-7. Never print secrets, never print media bytes, keep each cell under ~4.5 min.
+5. `tools/ccw_pull.py` when the user wants the files locally.
+6. Never release the runtime unless asked; always remind the user it is billing (2.73 CU/h measured on L4).
+7. Never print secrets or media bytes; keep each remote call bounded.
 
 Cross-agent: AGENTS.md is the single source of truth. CLAUDE.md / GEMINI.md and the Claude skill are thin
 pointers so instructions don't drift.
@@ -239,17 +235,20 @@ pointers so instructions don't drift.
 1. **Core + H3 T2V**: `ccw` package (doctor, setup, run, wait, status, outputs), registry, `minimax-h3/t2v`,
    AGENTS.md + skill. Done when a fresh agent session reproduces today's smoke test from AGENTS.md alone.
 2. **More H3 + transfer**: i2v / flf2v / ref2va / image t2i / image edit, file inputs (paths, `job:` chaining),
-   `ccw concat` — ported and tested offline 2026-12-03, not yet run on Colab. Still to do: Drive + HF
-   transfer backends, `ccw-local`.
+   `ccw concat` — ported 2026-12-03; ref2va, t2i and edit verified on an L4 2026-12-04 (i2v/flf2v offline
+   only). Transfer: done through the Colab CLI (2026-12-04); Drive/HF backends dropped unless needed.
 3. **Generic workflows**: `import-ui`, custom nodes, tunnel UI, batch files, offline tests in CI.
 
 ## 11. Decisions and open items
 
 Decided 2026-12-03:
-1. Transfer: Google Drive through rclone with a stored OAuth token; no browser clicks per runtime (§6).
-2. Code delivery: public GitHub repo, anonymous clone; the only runtime secret is `RCLONE_CONF` (§6, §7).
+1. Transfer without per-runtime clicks or a browser (planned as rclone + Drive; §6).
+2. Code delivery: public GitHub repo, anonymous clone; no secrets on the runtime (§7).
 3. H3-Image: ComfyUI backend only (`MiniMaxH3ImageConditioning`); no sd.cpp.
 
-Still to verify on a live runtime:
-- Whether Colab Secrets need a per-notebook grant click in the `colab-mcp` scratch notebook.
-- That `MiniMaxH3ImageConditioning` is registered in current ComfyUI and that 2048² fits on an L4.
+Decided 2026-12-04:
+4. Reach the runtime with Google's Colab CLI only (runtime, commands, files); colab-mcp removed. It also
+   covers decision 1 for the agent's own machine.
+
+Verified 2026-12-04 on an L4: `MiniMaxH3ImageConditioning` is in the pinned ComfyUI, and 2048² t2i fits
+(102 s). Still open: i2v and flf2v on Colab; how `colab new --gpu L4` reports "no L4 free" (not seen yet).

@@ -1,5 +1,5 @@
 """Jobs: background setup and ComfyUI renders. All state is on disk under CCW_HOME/jobs, so it
-survives notebook reconnects (colab-mcp opens a new notebook/kernel on the same runtime)."""
+survives kernel restarts and reconnects (a new `colab exec` or notebook kernel on the same runtime)."""
 
 from __future__ import annotations
 
@@ -337,7 +337,7 @@ def _render_view(rec: dict) -> dict:
 
 def wait_jobs(job_ids: list[str], timeout: float = 270, poll: float | None = None,
               client: comfy.Client | None = None) -> dict:
-    """Block until every job is terminal or `timeout` passes. Keep timeout under the MCP call limit.
+    """Block until every job is terminal or `timeout` passes. Keep timeout <= 270 s so one remote call stays bounded.
 
     Prints a short `[ccw] …` progress line every CCW_HEARTBEAT_S seconds (default 20; 0 = off). Remote
     runners drop a connection that has been silent for about a minute (`colab exec` hangs on the next call;

@@ -154,8 +154,8 @@ def thumbnail_b64(path: str | Path, max_side: int = 256, quality: int = 60, fram
 
 
 def preview(job_or_path: str, width: int = 640) -> None:
-    """Show a job's outputs (or a file) inline in the notebook, for the human. Agents should not call
-    this through the MCP: the base64 payload would land in their context."""
+    """Show a job's outputs (or a file) inline in the notebook, for the human. Agents should not run
+    it: the base64 payload would land in their context (use tools/ccw_pull.py to fetch files instead)."""
     from IPython.display import HTML, Image as IImage, display
 
     files = [job_or_path]

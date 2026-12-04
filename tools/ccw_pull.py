@@ -34,10 +34,14 @@ def pick_session(given: str | None) -> str:
     if given:
         return given
     out = colab("sessions").stdout
-    names = re.findall(r"^\[([^\]?]+)\]", out, flags=re.M)
+    # session rows look like "[name] id | Hardware: …"; "[colab] …" lines are the CLI's own messages
+    names = [n for n in re.findall(r"^\[([^\]?]+)\] \S+ \|", out, flags=re.M) if n != "colab"]
     if len(names) == 1:
         return names[0]
-    raise SystemExit(json.dumps({"ok": False, "error": f"pass -s SESSION; active sessions: {names or 'none'}"}))
+    if not names:
+        raise SystemExit(json.dumps({"ok": False, "error": "no active Colab session; create one with "
+                                     "`colab new -s ccw --gpu L4`"}))
+    raise SystemExit(json.dumps({"ok": False, "error": f"several sessions {names}: pass -s NAME"}))
 
 
 def list_outputs(session: str) -> list[dict]:

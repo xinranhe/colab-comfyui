@@ -49,7 +49,7 @@ def cmd_doctor(a) -> dict:
         out["workflows"][wid] = {"gpu_ok": not problems, "models_missing": missing,
                                  **({"problems": problems} if problems else {})}
     if not f.get("gpu"):
-        out["next"] = "Ask the user to switch the Colab runtime to an L4 GPU, then re-run doctor."
+        out["next"] = "This runtime has no GPU. Ask the user before replacing it: `colab stop -s <session>`, then `colab new -s ccw --gpu L4`."
     elif not up:
         out["next"] = "Run: python -m ccw setup <workflow>"
     return out

@@ -47,7 +47,7 @@ def gpu_problems(facts: dict, req: dict | None) -> list[str]:
     req = req or {}
     problems = []
     if not facts.get("gpu"):
-        problems.append("no GPU: switch the Colab runtime type to L4 (Runtime > Change runtime type)")
+        problems.append("no GPU: this needs an L4 runtime (`colab new -s ccw --gpu L4`)")
         return problems
     if req.get("min_cc") and (facts.get("gpu_cc") or 0) < req["min_cc"]:
         problems.append(f"{facts['gpu']} has compute capability {facts['gpu_cc']}, "
