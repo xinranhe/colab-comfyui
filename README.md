@@ -17,7 +17,9 @@ or clicks after a one-time sign-in.
   live progress, results in the browser.
 - [AGENTS.md](AGENTS.md): how agents use it. [docs/DESIGN.md](docs/DESIGN.md): design.
 
-Quick start from a clone of this repo (the L4 bills ~2.7 compute units/hour until you stop it):
+## Quick start (command line)
+
+From a clone of this repo (the L4 bills ~2.7 compute units/hour until you stop it):
 
 ```bash
 uv tool install google-colab-cli && colab sessions     # one-time Google sign-in
@@ -30,8 +32,47 @@ python3 tools/ccw_pull.py                               # video lands in ./outpu
 colab stop -s ccw
 ```
 
-Or use the web UI: `uv pip install -e '.[web]'`, then `ccw-web --open`.
+## Web UI
 
-Credits: the H3 graph and setup knowledge come from
+A local web app for running the workflows without a terminal or an agent. It uses the same Colab CLI
+sign-in, the same session (`ccw`) and the same runtime-side `ccw`, so it works alongside agents.
+
+```bash
+uv tool install google-colab-cli && colab sessions     # one-time Google sign-in (skip if done)
+uv venv .venv && uv pip install --python .venv/bin/python -e '.[web]'
+.venv/bin/ccw-web --open                                # http://127.0.0.1:8765
+```
+
+Options: `--port N`, `--session NAME` (default `ccw`), `--gpu L4|A100` (default for new runtimes),
+`--outputs DIR` (default `./outputs`). It listens on 127.0.0.1 only.
+
+What's on the page:
+
+- **Runtime bar**: hardware, ComfyUI status, queue and VRAM; your compute-unit balance and live rate.
+  - *Start runtime* (L4 or A100) asks first and shows that GPU's hourly cost (measured on your account;
+    a GPU that hasn't run yet says so). It reuses a running session and only installs `ccw` if needed.
+  - *Cancel start*: Colab retries for ~3 min when no GPU is free; cancelling stops that and releases
+    any runtime the start still created. Runtimes that existed before (e.g. a Colab browser tab) are
+    never touched.
+  - *Update ccw* (pull the repo on the runtime), *Restart kernel* (unstick a hung call), *Stop runtime*.
+  - Other sessions on the account, with *Use* to switch, and an activity log.
+- **Workflows**: each marked *ready* or *needs setup*; *Set up models* downloads what's missing.
+- **Form**, built from each `workflow.yaml`: prompt, numbers and choices under *Parameters*, and file
+  inputs that take an upload from your computer, a path on the runtime, or a finished job's output (a
+  video job gives its first or last frame). Inputs that accept several files (ref2va's images, videos
+  and audio; edit's references) have *+ Add* / *Remove* rows. *Load an example* fills everything.
+- **Jobs**: live progress (sampling step x/N, decoding), the result shown in the page and saved to
+  `outputs/<job>/` (git-ignored), download links, *Cancel*, and *Use as input* to chain a result into
+  the next job. Jobs started by agents appear here too.
+
+The runtime bills until you stop it, with *Stop runtime* or `colab stop -s ccw`. Closing the web UI
+doesn't stop it.
+
+Status: tested offline (fake Colab CLI + fake ComfyUI), on a CPU runtime, and with a cancelled L4 start.
+A full GPU render through the UI hasn't been run yet.
+
+## Credits
+
+The H3 graph and setup knowledge come from
 [kuhung/minimax-h3-colab-workflow](https://github.com/kuhung/minimax-h3-colab-workflow) (MIT); see
 [third_party/NOTICE.md](third_party/NOTICE.md).
