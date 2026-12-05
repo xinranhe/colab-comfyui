@@ -16,3 +16,13 @@ Used here:
   safetensors header check, and example prompts — adapted from `notebooks/v2.0_minimax_h3_l4_production_mp4.ipynb`.
 
 Copyright (c) kuhung. Licensed under the MIT License.
+
+## MiniMax-AI/MiniMax-H3: `skills/h3-prompt-writing` (MiniMax H3 Community License)
+
+https://github.com/MiniMax-AI/MiniMax-H3 @ 199b7d0e1fd95e7b3eafa8c15eca692534142427
+
+Copied unmodified to `.claude/skills/h3-prompt-writing/` (`SKILL.md`, `agents/openai.yaml`,
+`references/base-en.txt`, `references/ref-en.txt`), with the agreement's text as `LICENSE` and the required
+`NOTICE`: "MiniMax H3 is licensed under the MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax.
+All Rights Reserved." These files are not covered by this repo's license; see that folder's `LICENSE`,
+including its territorial restrictions and Acceptable Use Policy.

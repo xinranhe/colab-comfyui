@@ -213,6 +213,13 @@ flf2v, say what must stay unchanged ("preserve the dial and proportions"). Refer
 the prompt with `<Picture N>` / `<Video N>` / `<Audio N>`; a reference video's own soundtrack takes
 `<Audio 1>`. H3-Image wants a detailed English description; edits say what to keep and what to change.
 
+For a structured H3 video prompt, use MiniMax's `h3-prompt-writing` skill, copied unmodified into
+`.claude/skills/h3-prompt-writing/` (any agent can read it: `SKILL.md`, then `references/base-en.txt` or
+`references/ref-en.txt`). Its modes map to the workflows: T2VA → `minimax-h3/t2v`, I2VA → `i2v`,
+FL2VA → `flf2v`, Ref2VA → `ref2va` (L2VA, last frame only, has no workflow here). Pass the rewrite it
+produces as the `prompt` param; keep its total duration equal to `length` / 24 s. It is under the MiniMax H3
+Community License (`LICENSE` and `NOTICE` in that folder), not this repo's license.
+
 ## Adding or changing a workflow
 
 A workflow is a folder `workflows/<group>/<name>/`:
